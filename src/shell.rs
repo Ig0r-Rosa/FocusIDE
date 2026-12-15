@@ -23,6 +23,7 @@ pub fn mount(window: &ApplicationWindow) -> Box {
     bind_config(&bar, &ui);
     bind_tools(&bar, &ui);
     bind_save(window, &ui);
+    start_autosync(&ui);
     restore_last(&ui);
     column(&bar.widget, &body)
 }
@@ -30,6 +31,15 @@ pub fn mount(window: &ApplicationWindow) -> Box {
 fn restore_last(ui: &Ui) {
     let Some(path) = crate::project::last_project() else { return };
     crate::actions::use_project(ui, path);
+}
+
+fn start_autosync(ui: &Ui) {
+    let ui = ui.clone();
+    gtk4::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+        crate::actions::autosave(&ui);
+        crate::actions::reload_if_changed(&ui);
+        gtk4::glib::ControlFlow::Continue
+    });
 }
 
 fn build_ui(_window: &ApplicationWindow, bar: &bar::Bar) -> Ui {

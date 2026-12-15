@@ -9,4 +9,5 @@ pub struct State {
     pub file: Option<PathBuf>,
     pub favorites: Vec<PathBuf>,
     pub showing_favorites: bool,
+    pub file_mtime: Option<std::time::SystemTime>,
 }

@@ -109,8 +109,13 @@ pub fn open_file(ui: &Ui, path: &std::path::Path) -> bool {
         show_message(ui, "Não é um arquivo de texto.");
         return false;
     }
-    ui.state.borrow_mut().file = Some(path.to_path_buf());
-    if let Some(root) = ui.state.borrow().root.clone() {
+    let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let mut state = ui.state.borrow_mut();
+    state.file = Some(path.to_path_buf());
+    state.file_mtime = mtime;
+    let root = state.root.clone();
+    drop(state);
+    if let Some(root) = root {
         project::remember_file(&root, path);
     }
     ui.stack.set_visible_child_name("editor");
@@ -297,6 +302,46 @@ pub fn save(ui: &Ui) {
     };
     if let Err(err) = ui.editor.save_to(&path) {
         show_message(ui, &format!("Não salvou: {err}"));
+        return;
+    }
+    let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    ui.state.borrow_mut().file_mtime = mtime;
+}
+
+/// Autosave silencioso (sem alerta). Salva só se houver modificação.
+pub fn autosave(ui: &Ui) {
+    let (path, modified) = {
+        let state = ui.state.borrow();
+        (state.file.clone(), ui.editor.is_modified())
+    };
+    let Some(path) = path else { return };
+    if !modified { return; }
+    if ui.editor.save_to(&path).is_ok() {
+        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        ui.state.borrow_mut().file_mtime = mtime;
+    }
+}
+
+/// Recarrega o arquivo se mudou no disco e não há edições locais pendentes.
+pub fn reload_if_changed(ui: &Ui) {
+    let (path, mtime, modified) = {
+        let state = ui.state.borrow();
+        (state.file.clone(), state.file_mtime, ui.editor.is_modified())
+    };
+    let Some(path) = path else { return };
+    let disk_mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let changed = match (mtime, disk_mtime) {
+        (Some(a), Some(b)) => b != a,
+        (None, Some(_)) => true,
+        _ => false,
+    };
+    if !changed { return; }
+    if modified {
+        // arquivo mudou no disco mas também há edições locais: não sobrescrever silenciosamente
+        return;
+    }
+    if ui.editor.reload(&path).is_ok() {
+        ui.state.borrow_mut().file_mtime = disk_mtime;
     }
 }
 

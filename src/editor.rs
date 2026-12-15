@@ -38,18 +38,46 @@ pub fn build() -> Editor {
 impl Editor {
     pub fn load(&self, path: &Path) -> std::io::Result<()> {
         let text = std::fs::read_to_string(path)?;
-        self.buffer.set_text(&text);
-        let lang = LanguageManager::default().guess_language(Some(path), None);
-        self.buffer.set_language(lang.as_ref());
+        self.load_text(path, &text);
         self.view.grab_focus();
         Ok(())
+    }
+
+    pub fn reload(&self, path: &Path) -> std::io::Result<()> {
+        let text = std::fs::read_to_string(path)?;
+        let start = self.buffer.start_iter();
+        let end = self.buffer.end_iter();
+        let current = self.buffer.text(&start, &end, true);
+        if current.as_str() == text {
+            return Ok(());
+        }
+        let cursor = self.buffer.cursor_position();
+        self.load_text(path, &text);
+        let mut iter = self.buffer.iter_at_offset(cursor.min(self.buffer.char_count()));
+        self.buffer.place_cursor(&iter);
+        // scroll to cursor
+        self.view.scroll_to_iter(&mut iter, 0.1, false, 0.0, 0.0);
+        Ok(())
+    }
+
+    fn load_text(&self, path: &Path, text: &str) {
+        self.buffer.set_text(text);
+        let lang = LanguageManager::default().guess_language(Some(path), None);
+        self.buffer.set_language(lang.as_ref());
+        self.buffer.set_modified(false);
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         let start = self.buffer.start_iter();
         let end = self.buffer.end_iter();
         let text = self.buffer.text(&start, &end, true);
-        std::fs::write(path, text.as_str())
+        std::fs::write(path, text.as_str())?;
+        self.buffer.set_modified(false);
+        Ok(())
+    }
+
+    pub fn is_modified(&self) -> bool {
+        self.buffer.is_modified()
     }
 
     pub fn look(&self) -> Look {
