@@ -3,15 +3,12 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc::Receiver;
-use std::time::Duration;
 
 use gtk4::glib::object::ObjectExt;
 use gtk4::prelude::*;
 use gtk4::{Align, Button, Entry, Label, Orientation};
 
 use crate::project::{self, Kind};
-use crate::prompt;
 use crate::ui::Ui;
 
 #[derive(Clone, Copy)]
@@ -86,6 +83,7 @@ fn show_new(host: &gtk4::Box, ui: &Ui) {
 }
 
 pub fn use_project(ui: &Ui, root: PathBuf) {
+    project::remember_project(&root);
     let favorites = project::load_favorites(&root);
     let last = project::last_file(&root);
     remember_root(ui, &root, favorites);
@@ -108,7 +106,7 @@ fn remember_root(ui: &Ui, root: &std::path::Path, favorites: Vec<PathBuf>) {
 
 pub fn open_file(ui: &Ui, path: &std::path::Path) -> bool {
     if ui.editor.load(path).is_err() {
-        prompt::alert(&ui.window, "Não é um arquivo de texto.");
+        show_message(ui, "Não é um arquivo de texto.");
         return false;
     }
     ui.state.borrow_mut().file = Some(path.to_path_buf());
@@ -133,14 +131,18 @@ fn project_label(ui: &Ui) -> String {
     }
 }
 
-/// Salva o arquivo aberto e roda scripts/run.sh. O terminal espera uma tecla.
+/// Salva o arquivo aberto e roda scripts/run.sh no terminal embutido.
 pub fn execute(ui: &Ui) {
     save(ui);
     let Some(root) = ui.state.borrow().root.clone() else {
-        prompt::alert(&ui.window, "Abra um projeto antes.");
+        show_message(ui, "Abra um projeto antes.");
         return;
     };
-    launch_run(ui, &root);
+    if !root.join("scripts/run.sh").is_file() {
+        show_message(ui, "scripts/run.sh não encontrado");
+        return;
+    }
+    crate::terminal::run(ui, "./scripts/run.sh");
 }
 
 /// Ctrl+clique abre o script. O clique normal do Executar continua rodando.
@@ -251,7 +253,7 @@ fn close_popover(widget: &Option<gtk4::Widget>) {
 
 fn open_path(ui: &Ui, path: &std::path::Path) {
     if !path.is_file() {
-        prompt::alert(&ui.window, "Não achei o script.");
+        show_message(ui, "Script não encontrado");
         return;
     }
     save(ui);
@@ -261,83 +263,51 @@ fn open_path(ui: &Ui, path: &std::path::Path) {
 fn run_path(ui: &Ui, path: &std::path::Path) {
     let Some(root) = need_root(ui) else { return };
     save(ui);
-    if let Err(err) = crate::scripts::run_file(&root, path) {
-        prompt::alert(&ui.window, &format!("Não abriu o terminal: {err}"));
-    }
+    let Ok(rel) = path.strip_prefix(&root) else {
+        show_message(ui, "Script fora do projeto.");
+        return;
+    };
+    crate::terminal::run(ui, &format!("./{}", quote(&rel.display().to_string())));
 }
 
 fn need_root(ui: &Ui) -> Option<PathBuf> {
     let root = ui.state.borrow().root.clone();
     if root.is_none() {
-        prompt::alert(&ui.window, "Abra um projeto antes.");
+        show_message(ui, "Abra um projeto antes.");
     }
     root
 }
 
-/// Salva e roda scripts/build.sh. A mensagem fica na própria janela.
+/// Salva e roda scripts/build.sh no terminal de tarefas.
 pub fn compile(ui: &Ui) {
     save(ui);
     let Some(root) = need_root(ui) else { return };
     if !root.join("scripts/build.sh").is_file() {
-        prompt::alert(&ui.window, "Não achei scripts/build.sh.");
+        show_message(ui, "scripts/build.sh não encontrado");
         return;
     }
-    show_note(ui, "Compilando...");
-    watch_build(ui.clone(), root);
+    crate::terminal::run_build(ui);
 }
 
-fn watch_build(ui: Ui, root: PathBuf) {
-    let (send, recv) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = send.send(build_result(&root));
-    });
-    gtk4::glib::timeout_add_local(Duration::from_millis(150), move || take_build(&ui, &recv));
-}
 
-fn take_build(ui: &Ui, recv: &Receiver<Result<(), String>>) -> gtk4::glib::ControlFlow {
-    match recv.try_recv() {
-        Ok(Ok(())) => note_done(ui, "Compilou."),
-        Ok(Err(text)) => fail_build(ui, &text),
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => fail_build(ui, "Não compilou.\n"),
-        Err(std::sync::mpsc::TryRecvError::Empty) => gtk4::glib::ControlFlow::Continue,
+
+pub fn save(ui: &Ui) {
+    let Some(path) = ui.state.borrow().file.clone() else {
+        return;
+    };
+    if let Err(err) = ui.editor.save_to(&path) {
+        show_message(ui, &format!("Não salvou: {err}"));
     }
 }
 
-fn note_done(ui: &Ui, text: &str) -> gtk4::glib::ControlFlow {
-    show_note(ui, text);
-    gtk4::glib::ControlFlow::Break
-}
-
-fn fail_build(ui: &Ui, text: &str) -> gtk4::glib::ControlFlow {
-    crate::browser::hide_center(ui);
-    crate::terminal::show_log(ui, text);
-    gtk4::glib::ControlFlow::Break
-}
-
-fn build_result(root: &std::path::Path) -> Result<(), String> {
-    let out = std::process::Command::new("bash")
-        .arg(root.join("scripts/build.sh"))
-        .current_dir(root)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|err| err.to_string())?;
-    if out.status.success() { Ok(()) } else { Err(log_text(&out)) }
-}
-
-fn log_text(out: &std::process::Output) -> String {
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stderr),
-        String::from_utf8_lossy(&out.stdout)
-    );
-    if text.trim().is_empty() { "Não compilou.\n".to_string() } else { text }
-}
-
-fn show_note(ui: &Ui, text: &str) {
+/// Mostra uma mensagem simples no centro da janela.
+pub fn show_message(ui: &Ui, text: &str) {
     let column = gtk4::Box::new(Orientation::Vertical, 8);
     column.set_halign(Align::Center);
     let label = Label::new(Some(text));
     label.set_halign(Align::Center);
+    label.set_wrap(true);
+    label.set_justify(gtk4::Justification::Center);
     column.append(&label);
     column.append(&note_close(ui));
     crate::browser::show_center(ui, &column);
@@ -347,32 +317,33 @@ fn note_close(ui: &Ui) -> Button {
     let button = Button::with_label("Fechar");
     button.add_css_class("choice");
     let ui = ui.clone();
-    button.connect_clicked(move |_| hide_note(&ui));
+    button.connect_clicked(move |_| {
+        let ui = ui.clone();
+        gtk4::glib::idle_add_local_once(move || crate::browser::hide_center(&ui));
+    });
     button
 }
 
-fn hide_note(ui: &Ui) {
-    let ui = ui.clone();
-    gtk4::glib::idle_add_local_once(move || crate::browser::hide_center(&ui));
+/// Fecha o projeto atual e volta para a tela inicial.
+pub fn close_project(ui: &Ui) {
+    crate::project::forget_project();
+    let mut state = ui.state.borrow_mut();
+    state.root = None;
+    state.folder = None;
+    state.file = None;
+    state.favorites.clear();
+    state.showing_favorites = false;
+    drop(state);
+    crate::bar::set_title(&ui.title, "FocusIDE");
+    ui.stack.set_visible_child_name("welcome");
+    if let Some(panel) = ui.browser.borrow().clone() {
+        crate::browser::close(&panel);
+    }
+    crate::browser::hide_center(ui);
 }
 
-fn launch_run(ui: &Ui, root: &std::path::Path) {
-    if !root.join("scripts/run.sh").is_file() {
-        prompt::alert(&ui.window, "Não achei scripts/run.sh.");
-        return;
-    }
-    if let Err(err) = crate::scripts::run_held(root, "./scripts/run.sh") {
-        prompt::alert(&ui.window, &format!("Não abriu o terminal: {err}"));
-    }
-}
-
-pub fn save(ui: &Ui) {
-    let Some(path) = ui.state.borrow().file.clone() else {
-        return;
-    };
-    if let Err(err) = ui.editor.save_to(&path) {
-        prompt::alert(&ui.window, &format!("Não salvou: {err}"));
-    }
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 fn step_button(host: &gtk4::Box, ui: &Ui, label: &str, back: bool) -> Button {
@@ -439,14 +410,136 @@ fn start(ui: &Ui, host: &gtk4::Box, kind: Choice) {
 }
 
 fn open_choice(ui: &Ui) {
-    crate::browser::hide_center(ui);
     pick_open(ui);
 }
 
 fn pick_open(ui: &Ui) {
-    let ui = ui.clone();
-    let window = ui.window.clone();
-    prompt::pick_folder(&window, move |path| use_project(&ui, path));
+    show_folder_picker(ui, PickMode::OpenProject);
+}
+
+#[derive(Clone)]
+enum PickMode {
+    OpenProject,
+    CreateProject { name: String, kind: Kind },
+}
+
+fn show_folder_picker(ui: &Ui, mode: PickMode) {
+    let start = default_pick_dir();
+    show_picker_at(ui, &start, mode);
+}
+
+fn default_pick_dir() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let projetos = home.join("Projetos");
+    if projetos.is_dir() { projetos } else { home }
+}
+
+fn show_picker_at(ui: &Ui, dir: &std::path::Path, mode: PickMode) {
+    let column = gtk4::Box::new(Orientation::Vertical, 8);
+    column.set_halign(Align::Fill);
+    column.set_valign(Align::Start);
+    column.set_width_request(420);
+    let title = match &mode {
+        PickMode::OpenProject => "Escolher pasta do projeto".to_string(),
+        PickMode::CreateProject { name, .. } => format!("Onde criar \"{}\"", name),
+    };
+    let head = Label::new(Some(&title));
+    head.set_halign(Align::Center);
+    column.append(&head);
+    let path_label = Label::new(Some(&dir.display().to_string()));
+    path_label.set_halign(Align::Start);
+    path_label.add_css_class("hint");
+    path_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+    column.append(&path_label);
+
+    let list = gtk4::Box::new(Orientation::Vertical, 4);
+    let scroll = gtk4::ScrolledWindow::builder().child(&list).build();
+    scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+    scroll.set_min_content_height(260);
+    scroll.set_max_content_height(260);
+    scroll.set_min_content_width(420);
+    scroll.set_max_content_width(420);
+    fill_picker_list(&list, ui, dir, mode.clone());
+    column.append(&scroll);
+
+    let actions = gtk4::Box::new(Orientation::Horizontal, 8);
+    actions.set_halign(Align::Center);
+    let up = choice_button("Voltar");
+    let dir_up = dir.to_path_buf();
+    let ui_up = ui.clone();
+    let mode_up = mode.clone();
+    up.connect_clicked(move |_| {
+        let parent = dir_up.parent().map(PathBuf::from).unwrap_or_else(|| dir_up.clone());
+        let ui = ui_up.clone();
+        let mode = mode_up.clone();
+        gtk4::glib::idle_add_local_once(move || show_picker_at(&ui, &parent, mode));
+    });
+    let cancel = choice_button("Cancelar");
+    let ui_cancel = ui.clone();
+    cancel.connect_clicked(move |_| hide_switch(&ui_cancel));
+    let choose_label = match &mode { PickMode::OpenProject => "Abrir aqui", PickMode::CreateProject { .. } => "Criar aqui" };
+    let choose = choice_button(choose_label);
+    let ui_choose = ui.clone();
+    let dir_choose = dir.to_path_buf();
+    choose.connect_clicked(move |_| {
+        let ui = ui_choose.clone();
+        let dir = dir_choose.clone();
+        let mode = mode.clone();
+        gtk4::glib::idle_add_local_once(move || choose_folder(&ui, &dir, mode));
+    });
+    actions.append(&up);
+    actions.append(&cancel);
+    actions.append(&choose);
+    column.append(&actions);
+    crate::browser::show_center(ui, &column);
+}
+
+fn fill_picker_list(list: &gtk4::Box, ui: &Ui, dir: &std::path::Path, mode: PickMode) {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).map(|n| !n.starts_with('.')).unwrap_or(false))
+        .collect();
+    dirs.sort();
+    for path in dirs {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("pasta").to_string();
+        let button = Button::with_label(&format!("📁 {name}"));
+        button.add_css_class("choice");
+        button.set_halign(Align::Fill);
+        if let Some(text) = button.child().and_downcast::<Label>() {
+            text.set_xalign(0.0);
+            text.set_halign(Align::Start);
+            text.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        }
+        let ui = ui.clone();
+        let mode = mode.clone();
+        button.connect_clicked(move |_| {
+            let ui = ui.clone();
+            let path = path.clone();
+            let mode = mode.clone();
+            gtk4::glib::idle_add_local_once(move || show_picker_at(&ui, &path, mode));
+        });
+        list.append(&button);
+    }
+    if list.first_child().is_none() {
+        let empty = Label::new(Some("Sem pastas aqui."));
+        empty.add_css_class("hint");
+        list.append(&empty);
+    }
+}
+
+fn choose_folder(ui: &Ui, dir: &std::path::Path, mode: PickMode) {
+    match mode {
+        PickMode::OpenProject => use_project(ui, dir.to_path_buf()),
+        PickMode::CreateProject { name, kind } => match project::create(dir, &name, kind) {
+            Ok(path) => use_project(ui, path),
+            Err(err) => show_message(ui, &err.to_string()),
+        },
+    }
 }
 
 fn ask_name(host: &gtk4::Box, ui: &Ui, kind: Kind) {
@@ -517,18 +610,8 @@ fn submit_project(entry: &Entry, error: &Label, ui: &Ui, kind: Kind) {
     pick_parent(ui, error, name, kind);
 }
 
-fn pick_parent(ui: &Ui, error: &Label, name: String, kind: Kind) {
-    let ui = ui.clone();
-    let error = error.clone();
-    let window = ui.window.clone();
-    prompt::pick_folder(&window, move |parent| create_named(&ui, &error, &parent, &name, kind));
-}
-
-fn create_named(ui: &Ui, error: &Label, parent: &std::path::Path, name: &str, kind: Kind) {
-    match project::create(parent, name, kind) {
-        Ok(path) => use_project(ui, path),
-        Err(err) => show_error(error, &err.to_string()),
-    }
+fn pick_parent(ui: &Ui, _error: &Label, name: String, kind: Kind) {
+    show_folder_picker(ui, PickMode::CreateProject { name, kind });
 }
 
 fn show_error(label: &Label, text: &str) {

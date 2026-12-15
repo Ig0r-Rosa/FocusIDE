@@ -1,4 +1,5 @@
-//! Terminal na direita: 30% da janela, fundo 60%. Clique de novo fecha.
+//! Terminal na direita: 30% da janela, fundo 60%.
+//! Dois painéis: shell interativo e tarefas (build/run).
 
 use std::path::{Path, PathBuf};
 
@@ -7,56 +8,82 @@ use gtk4::prelude::*;
 use gtk4::{Align, Orientation};
 use vte4::prelude::*;
 
-use crate::prompt;
 use crate::ui::Ui;
 
 const ROOT: &str = "term-root";
 const PART: i32 = 30;
 
-pub fn mount(overlay: &gtk4::Overlay, ui: &Ui) {
-    let panel = panel();
-    overlay.add_overlay(&panel);
-    *ui.term.borrow_mut() = Some(panel);
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Shell,
+    Task,
 }
 
-pub fn toggle(ui: &Ui) {
-    let Some(panel) = ui.term.borrow().clone() else { return };
+pub fn mount(overlay: &gtk4::Overlay, ui: &Ui) {
+    let shell = panel();
+    let task = panel();
+    overlay.add_overlay(&shell);
+    overlay.add_overlay(&task);
+    *ui.term_shell.borrow_mut() = Some(shell);
+    *ui.term_task.borrow_mut() = Some(task);
+}
+
+pub fn toggle_shell(ui: &Ui) {
+    let Some(panel) = ui.term_shell.borrow().clone() else { return };
     if panel.is_visible() {
         hide(&panel, ui);
         return;
     }
-    match ui.state.borrow().root.clone() {
-        Some(root) => open(&panel, &root),
-        None => prompt::alert(&ui.window, "Abra um projeto antes."),
-    }
+    let Some(root) = ui.state.borrow().root.clone() else {
+        crate::actions::show_message(ui, "Abra um projeto antes.");
+        return;
+    };
+    hide_kind(ui, Kind::Task);
+    ensure_shell(&panel, &root);
+    show_panel(&panel);
 }
 
-/// Mostra o erro de compilação e espera uma tecla. Ao sair, o painel fecha.
-pub fn show_log(ui: &Ui, text: &str) {
-    let Some(panel) = ui.term.borrow().clone() else { return };
-    let Some(root) = ui.state.borrow().root.clone() else { return };
-    let line = read_line(&write_log(text));
-    open_cmd(&panel, &root, &line);
+/// Roda um comando no terminal de tarefas e espera uma tecla ao final.
+pub fn run(ui: &Ui, line: &str) {
+    let Some(panel) = ui.term_task.borrow().clone() else { return };
+    let Some(root) = ui.state.borrow().root.clone() else {
+        crate::actions::show_message(ui, "Abra um projeto antes.");
+        return;
+    };
+    let cmd = format!(
+        "set +e; export FOCUSIDE_HOLD=1; {line}; status=$?; echo; if [ $status -eq 0 ]; then echo 'Rodou!'; else echo \"Saiu com erro ($status).\"; fi; echo 'Pressione uma tecla para fechar.'; read -n 1"
+    );
+    hide_kind(ui, Kind::Shell);
+    open_cmd(&panel, &root, &cmd);
 }
 
-fn write_log(text: &str) -> PathBuf {
-    let path = std::env::temp_dir().join("focuside-build.txt");
-    let _ = std::fs::write(&path, text);
-    path
-}
-
-fn read_line(path: &Path) -> String {
-    format!(
-        "cat {}; echo; echo 'Pressione uma tecla para fechar.'; read -n 1",
-        quote(&path.display().to_string())
-    )
-}
 
 fn open_cmd(panel: &gtk4::Box, root: &Path, line: &str) {
     spawn_in(panel, root, &["/bin/bash", "-lc", line]);
     remember(panel, root);
-    panel.set_visible(true);
-    focus_child(panel);
+    show_panel(panel);
+}
+
+/// Roda o build no terminal de tarefas, mostrando saída e erros.
+pub fn run_build(ui: &Ui) {
+    let Some(panel) = ui.term_task.borrow().clone() else { return };
+    let Some(root) = ui.state.borrow().root.clone() else {
+        crate::actions::show_message(ui, "Abra um projeto antes.");
+        return;
+    };
+    hide_kind(ui, Kind::Shell);
+    let line = "set +e; export FOCUSIDE_HOLD=1; echo 'Compilando...'; echo; ./scripts/build.sh; status=$?; echo; if [ $status -eq 0 ]; then echo 'Compilou!'; else echo \"Falhou ($status).\"; fi; echo 'Pressione uma tecla para fechar.'; read -n 1";
+    open_cmd(&panel, &root, line);
+}
+
+fn hide_kind(ui: &Ui, kind: Kind) {
+    let panel = match kind {
+        Kind::Shell => ui.term_shell.borrow().clone(),
+        Kind::Task => ui.term_task.borrow().clone(),
+    };
+    if let Some(panel) = panel {
+        panel.set_visible(false);
+    }
 }
 
 fn panel() -> gtk4::Box {
@@ -91,8 +118,7 @@ fn hide(panel: &gtk4::Box, ui: &Ui) {
     ui.editor.view.grab_focus();
 }
 
-fn open(panel: &gtk4::Box, root: &Path) {
-    ensure(panel, root);
+fn show_panel(panel: &gtk4::Box) {
     panel.set_visible(true);
     focus_child(panel);
 }
@@ -103,7 +129,7 @@ fn focus_child(panel: &gtk4::Box) {
     }
 }
 
-fn ensure(panel: &gtk4::Box, root: &Path) {
+fn ensure_shell(panel: &gtk4::Box, root: &Path) {
     if same_root(panel, root) {
         return;
     }
@@ -188,9 +214,6 @@ fn launch(term: &vte4::Terminal, root: &Path, cmd: &[&str]) {
     );
 }
 
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
-}
 
 fn shell_env() -> Vec<String> {
     std::env::vars().map(|(key, value)| format!("{key}={value}")).collect()

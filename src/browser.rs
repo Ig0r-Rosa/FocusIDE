@@ -343,6 +343,7 @@ fn header(ui: &Ui, popover: &gtk4::Box) -> gtk4::Box {
 fn append_switch(row: &gtk4::Box, ui: &Ui) {
     if at_root(&ui.state.borrow()) {
         row.append(&switch_button(ui));
+        row.append(&close_project_button(ui));
     }
 }
 
@@ -380,6 +381,13 @@ fn switch_button(ui: &Ui) -> Button {
     let button = tiny_button("Trocar", "Criar ou trocar de projeto");
     let ui = ui.clone();
     button.connect_clicked(move |_| actions::show_switch(&ui));
+    button
+}
+
+fn close_project_button(ui: &Ui) -> Button {
+    let button = tiny_button("Fechar projeto", "Fechar o projeto atual");
+    let ui = ui.clone();
+    button.connect_clicked(move |_| actions::close_project(&ui));
     button
 }
 

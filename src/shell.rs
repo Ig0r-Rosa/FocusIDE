@@ -23,20 +23,26 @@ pub fn mount(window: &ApplicationWindow) -> Box {
     bind_config(&bar, &ui);
     bind_tools(&bar, &ui);
     bind_save(window, &ui);
+    restore_last(&ui);
     column(&bar.widget, &body)
 }
 
-fn build_ui(window: &ApplicationWindow, bar: &bar::Bar) -> Ui {
+fn restore_last(ui: &Ui) {
+    let Some(path) = crate::project::last_project() else { return };
+    crate::actions::use_project(ui, path);
+}
+
+fn build_ui(_window: &ApplicationWindow, bar: &bar::Bar) -> Ui {
     let editor = editor::build();
     let stack = Stack::new();
     let ui = Ui {
-        window: window.clone(),
         state: Rc::new(RefCell::new(State::default())),
         editor: editor.clone(),
         stack: stack.clone(),
         title: bar.title.clone(),
         browser: Rc::new(RefCell::new(None)),
-        term: Rc::new(RefCell::new(None)),
+        term_shell: Rc::new(RefCell::new(None)),
+        term_task: Rc::new(RefCell::new(None)),
     };
     stack.add_named(&welcome::page(&ui), Some("welcome"));
     stack.add_named(&welcome::blank(), Some("blank"));
@@ -61,14 +67,17 @@ fn bind_config(bar: &bar::Bar, ui: &Ui) {
 fn bind_tools(bar: &bar::Bar, ui: &Ui) {
     let run = Rc::new(Cell::new(false));
     let build = Rc::new(Cell::new(false));
-    let term = Rc::new(Cell::new(false));
     on_click(&bar.run, ui, &run, actions::execute);
     bind_edit(&bar.run, ui, "run.sh", &run);
     on_click(&bar.compile, ui, &build, actions::compile);
     bind_edit(&bar.compile, ui, "build.sh", &build);
-    on_click(&bar.terminal, ui, &term, crate::terminal::toggle);
-    bind_edit(&bar.terminal, ui, "terminal.sh", &term);
+    on_shell(&bar.terminal, ui);
     bind_menu(&bar.scripts, ui);
+}
+
+fn on_shell(button: &gtk4::Button, ui: &Ui) {
+    let ui = ui.clone();
+    button.connect_clicked(move |_| crate::terminal::toggle_shell(&ui));
 }
 
 fn on_click(button: &gtk4::Button, ui: &Ui, editing: &Rc<Cell<bool>>, run: fn(&Ui)) {

@@ -6,7 +6,6 @@ mod config;
 mod editor;
 mod icons;
 mod project;
-mod prompt;
 mod scripts;
 mod shell;
 mod terminal;

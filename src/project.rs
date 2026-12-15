@@ -63,6 +63,34 @@ pub fn last_file(root: &Path) -> Option<PathBuf> {
     inside(root, &path).then_some(path)
 }
 
+/// Guarda o último projeto aberto para reabrir na próxima vez.
+pub fn remember_project(root: &Path) {
+    let Some(file) = last_project_path() else { return };
+    if let Some(dir) = file.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let _ = fs::write(file, format!("{}\n", root.display()));
+}
+
+pub fn forget_project() {
+    let Some(file) = last_project_path() else { return };
+    let _ = fs::remove_file(file);
+}
+
+pub fn last_project() -> Option<PathBuf> {
+    let text = fs::read_to_string(last_project_path()?).ok()?;
+    let line = text.lines().next()?.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(line);
+    path.is_dir().then_some(path)
+}
+
+fn last_project_path() -> Option<PathBuf> {
+    Some(std::env::var_os("HOME").map(PathBuf::from)?.join(".config/focuside/last_project.txt"))
+}
+
 fn inside(root: &Path, path: &Path) -> bool {
     path.is_file() && path.starts_with(root) && !has_parent(path)
 }
@@ -89,7 +117,6 @@ fn favorite_lines(root: &Path, favorites: &[PathBuf]) -> String {
 fn write_empty(dest: &Path) -> io::Result<()> {
     let scripts = dest.join("scripts");
     fs::create_dir_all(&scripts)?;
-    write_script(&scripts, "terminal.sh", include_str!("../templates/TemplateCpp/scripts/terminal.sh"))?;
     write_script(&scripts, "instalar.sh", include_str!("../templates/TemplateCpp/scripts/instalar.sh"))?;
     write_script(&scripts, "build.sh", "#!/usr/bin/env bash\necho \"Nada para compilar.\"\n")?;
     write_script(&scripts, "run.sh", "#!/usr/bin/env bash\necho \"Nada para executar.\"\n")?;
