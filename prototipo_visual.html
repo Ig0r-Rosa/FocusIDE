@@ -1,0 +1,1123 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FocusIDE — Minimalist Rust IDE</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono & Fira Code -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        :root {
+            --bg-editor: #181825;
+            --bg-bar: #11111b;
+            --bg-surface: #1e1e2e;
+            --bg-overlay: #313244;
+            --border-subtle: rgba(205, 214, 244, 0.1);
+            --text-primary: #cdd6f4;
+            --text-muted: #7f849c;
+            --accent-rust: #fab387;
+            --accent-blue: #89b4fa;
+            --accent-green: #a6e3a1;
+            --accent-yellow: #f9e2af;
+            --accent-red: #f38ba8;
+            --editor-font: 'JetBrains Mono', monospace;
+            --editor-font-size: 14px;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-editor);
+            color: var(--text-primary);
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            user-select: none;
+        }
+
+        /* Custom subtle scrollbars */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(127, 132, 156, 0.25);
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(127, 132, 156, 0.45);
+        }
+
+        /* Editor Overlay Technique for Real Editing + Syntax Highlighting */
+        .editor-wrapper {
+            position: relative;
+            flex: 1;
+            display: flex;
+            overflow: hidden;
+            background-color: var(--bg-editor);
+            transition: background-color 0.25s ease;
+        }
+
+        .gutter {
+            width: 58px;
+            flex-shrink: 0;
+            background-color: rgba(0, 0, 0, 0.14);
+            border-right: 1px solid var(--border-subtle);
+            padding-top: 16px;
+            padding-bottom: 40vh;
+            overflow: hidden;
+            font-family: var(--editor-font);
+            font-size: var(--editor-font-size);
+            line-height: 1.65;
+            text-align: right;
+            color: var(--text-muted);
+        }
+
+        .gutter-line {
+            position: relative;
+            padding-right: 14px;
+            height: calc(var(--editor-font-size) * 1.65);
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+        }
+
+        /* Checkpoint Diff Markers in Gutter */
+        .diff-indicator {
+            position: absolute;
+            left: 3px;
+            top: 2px;
+            bottom: 2px;
+            width: 3px;
+            border-radius: 2px;
+            transition: background-color 0.2s ease;
+        }
+        .diff-added {
+            background-color: var(--accent-green);
+            box-shadow: 0 0 6px rgba(166, 227, 161, 0.4);
+        }
+        .diff-modified {
+            background-color: var(--accent-yellow);
+            box-shadow: 0 0 6px rgba(249, 226, 175, 0.4);
+        }
+
+        .code-scroll-area {
+            position: relative;
+            flex: 1;
+            overflow: auto;
+            cursor: text;
+        }
+
+        .code-canvas {
+            position: relative;
+            min-width: 100%;
+            min-height: 100%;
+            padding: 16px 24px 40vh 16px;
+        }
+
+        #code-backdrop,
+        #code-textarea {
+            margin: 0;
+            padding: 16px 24px 40vh 16px;
+            border: 0;
+            font-family: var(--editor-font);
+            font-size: var(--editor-font-size);
+            line-height: 1.65;
+            tab-size: 4;
+            white-space: pre;
+            word-wrap: normal;
+            letter-spacing: 0px;
+        }
+
+        #code-backdrop {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            pointer-events: none;
+            color: var(--text-primary);
+            z-index: 1;
+            overflow: hidden;
+        }
+
+        #code-textarea {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            color: transparent;
+            caret-color: var(--accent-rust);
+            resize: none;
+            outline: none;
+            z-index: 2;
+            overflow: hidden;
+            user-select: text;
+        }
+
+        #code-textarea::selection {
+            background: rgba(137, 180, 250, 0.28);
+        }
+
+        /* Syntax Highlighting Tokens */
+        .tok-kw { color: #cba6f7; font-weight: 500; }
+        .tok-type { color: #f9e2af; }
+        .tok-fn { color: #89b4fa; }
+        .tok-str { color: #a6e3a1; }
+        .tok-num { color: #fab387; }
+        .tok-com { color: #6c7086; font-style: italic; }
+        .tok-macro { color: #f38ba8; }
+        .tok-var { color: #94e2d5; }
+
+        /* Popover animations */
+        @keyframes popIn {
+            from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .animate-pop {
+            animation: popIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        /* Top Bar button subtle states */
+        .bar-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            height: 26px;
+            padding: 0 8px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 500;
+            color: var(--text-muted);
+            transition: all 0.15s ease;
+            border: 1px solid transparent;
+        }
+        .bar-btn:hover, .bar-btn.active {
+            color: var(--text-primary);
+            background-color: rgba(255, 255, 255, 0.06);
+            border-color: rgba(255, 255, 255, 0.08);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- ===================================================================== -->
+    <!-- SLIM TOP BAR (34px height, 3 logical zones: Left, Center, Right)      -->
+    <!-- ===================================================================== -->
+    <header id="top-bar" class="h-[36px] w-full px-2.5 flex items-center justify-between border-b shrink-0 z-30"
+            style="background-color: var(--bg-bar); border-color: var(--border-subtle);">
+        
+        <!-- LEFT ZONE: 3 Core Navigation & Settings Buttons -->
+        <div class="flex items-center gap-1">
+            <!-- 1. Recent Files (3x3 Grid without scroll) -->
+            <button id="btn-recent" onclick="togglePopover('popover-recent')" class="bar-btn" title="Arquivos Recentes (Grid 3x3)">
+                <i data-lucide="layout-grid" class="w-3.5 h-3.5 text-[#fab387]"></i>
+                <span class="hidden sm:inline">Recentes</span>
+            </button>
+
+            <!-- 2. Project File Tree (Root with scroll) -->
+            <button id="btn-tree" onclick="togglePopover('popover-tree')" class="bar-btn" title="Árvore de Arquivos do Projeto">
+                <i data-lucide="folder-tree" class="w-3.5 h-3.5 text-[#89b4fa]"></i>
+                <span class="hidden sm:inline">Arquivos</span>
+            </button>
+
+            <!-- 3. Settings & New Project Templates -->
+            <button id="btn-settings" onclick="openSettingsModal()" class="bar-btn" title="Configurações, Fontes & Novo Projeto">
+                <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-[#cba6f7]"></i>
+                <span class="hidden sm:inline">Config</span>
+            </button>
+
+            <!-- Active file subtle pill -->
+            <div class="h-3.5 w-[1px] bg-white/10 mx-1 hidden md:block"></div>
+            <div class="hidden md:flex items-center gap-1.5 text-[11px] font-mono px-2 py-0.5 rounded bg-white/[0.03] text-[#a6adc8]">
+                <span id="active-file-dot" class="w-1.5 h-1.5 rounded-full bg-[#fab387]"></span>
+                <span id="active-file-path">src/main.rs</span>
+            </div>
+        </div>
+
+        <!-- CENTER ZONE: Project Root Folder Name (Reference Only) -->
+        <div class="flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-white/[0.02] border border-white/[0.04]">
+            <i data-lucide="box" class="w-3 h-3 text-[#fab387]/80"></i>
+            <span id="project-root-label" class="text-[12px] font-mono font-medium tracking-tight text-[#cdd6f4]/90">
+                focus-ide-rust
+            </span>
+        </div>
+
+        <!-- RIGHT ZONE: Checkpoint + 3 .sh Action Buttons (Terminal, Compilar, Executar) -->
+        <div class="flex items-center gap-1">
+            <!-- Local Checkpoint Button -->
+            <div class="relative flex items-center">
+                <button id="btn-checkpoint" onclick="createCheckpoint()" class="bar-btn group relative" title="Salvar Checkpoint Local (Snapshot para Diff)">
+                    <i data-lucide="git-commit-horizontal" class="w-3.5 h-3.5 text-[#a6e3a1] group-hover:scale-110 transition-transform"></i>
+                    <span>Checkpoint</span>
+                    <span id="diff-badge" class="hidden ml-0.5 px-1.5 py-0 text-[10px] font-mono rounded-full bg-[#f9e2af]/20 text-[#f9e2af]">0</span>
+                </button>
+                <button onclick="togglePopover('popover-checkpoint')" class="bar-btn px-1 ml-0.5" title="Histórico & Comparar Checkpoint">
+                    <i data-lucide="chevron-down" class="w-3 h-3"></i>
+                </button>
+            </div>
+
+            <div class="h-3.5 w-[1px] bg-white/10 mx-1"></div>
+
+            <!-- 1. Terminal (.sh) -->
+            <button onclick="runShellAction('terminal')" class="bar-btn" title="Executar terminal.sh na raiz do projeto">
+                <i data-lucide="terminal" class="w-3.5 h-3.5 text-[#94e2d5]"></i>
+                <span class="hidden sm:inline">Terminal</span>
+            </button>
+
+            <!-- 2. Compilar (build.sh) -->
+            <button onclick="runShellAction('build')" class="bar-btn" title="Executar build.sh para compilar">
+                <i data-lucide="hammer" class="w-3.5 h-3.5 text-[#f9e2af]"></i>
+                <span class="hidden sm:inline">Compilar</span>
+            </button>
+
+            <!-- 3. Executar (run.sh) -->
+            <button onclick="runShellAction('run')" class="bar-btn !text-[#a6e3a1] hover:!bg-[#a6e3a1]/10" title="Executar run.sh (abrir binário compilado)">
+                <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
+                <span class="hidden sm:inline">Executar</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- POPOVER 1: 3x3 RECENT FILES GRID (Exactly 9 items, zero scroll)       -->
+    <!-- ===================================================================== -->
+    <div id="popover-recent" class="hidden fixed top-[42px] left-2.5 w-[390px] max-w-[calc(100vw-20px)] rounded-xl border shadow-2xl p-3 z-50 animate-pop"
+         style="background-color: var(--bg-surface); border-color: rgba(255,255,255,0.12);">
+        <div class="flex items-center justify-between mb-2.5 px-1">
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-[#7f849c]">Últimos 9 Arquivos Editados</span>
+            <span class="text-[10px] font-mono text-[#7f849c]">Grid 3×3</span>
+        </div>
+        <!-- 3x3 Grid Container (No Scroll) -->
+        <div id="recent-grid" class="grid grid-cols-3 gap-2">
+            <!-- Populated dynamically via JS with 9 items -->
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- POPOVER 2: PROJECT ROOT TREE (With scroll, full folder hierarchy)     -->
+    <!-- ===================================================================== -->
+    <div id="popover-tree" class="hidden fixed top-[42px] left-2.5 sm:left-[92px] w-[300px] max-w-[calc(100vw-20px)] rounded-xl border shadow-2xl overflow-hidden z-50 animate-pop"
+         style="background-color: var(--bg-surface); border-color: rgba(255,255,255,0.12);">
+        <div class="px-3 py-2 border-b flex items-center justify-between" style="border-color: var(--border-subtle); background-color: rgba(0,0,0,0.15);">
+            <div class="flex items-center gap-1.5">
+                <i data-lucide="folder-open" class="w-3.5 h-3.5 text-[#89b4fa]"></i>
+                <span id="tree-root-name" class="text-xs font-mono font-semibold text-[#cdd6f4]">focus-ide-rust/</span>
+            </div>
+            <span class="text-[10px] text-[#7f849c]">Raiz</span>
+        </div>
+        <div id="project-tree-list" class="max-h-[340px] overflow-y-auto p-1.5 space-y-0.5 text-xs font-mono">
+            <!-- Populated dynamically via JS -->
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- POPOVER 3: CHECKPOINT STATUS & LOCAL DIFF PREVIEW                     -->
+    <!-- ===================================================================== -->
+    <div id="popover-checkpoint" class="hidden fixed top-[42px] right-2.5 sm:right-[210px] w-[340px] max-w-[calc(100vw-20px)] rounded-xl border shadow-2xl p-3 z-50 animate-pop"
+         style="background-color: var(--bg-surface); border-color: rgba(255,255,255,0.12);">
+        <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-1.5">
+                <i data-lucide="history" class="w-3.5 h-3.5 text-[#a6e3a1]"></i>
+                <span class="text-xs font-semibold text-[#cdd6f4]">Checkpoint Local</span>
+            </div>
+            <span id="cp-timestamp" class="text-[10px] font-mono text-[#7f849c]">Agora mesmo</span>
+        </div>
+        <p class="text-[11px] text-[#a6adc8] mb-3 leading-relaxed">
+            Compara o estado atual do arquivo com o último snapshot local salvo. Marcadores na calha indicam linhas novas (<span class="text-[#a6e3a1]">verde</span>) ou alteradas (<span class="text-[#f9e2af]">amarelo</span>).
+        </p>
+        <div id="cp-summary-box" class="rounded-lg p-2.5 mb-3 text-[11px] font-mono border" style="background-color: rgba(0,0,0,0.2); border-color: var(--border-subtle);">
+            Nenhuma alteração desde o último checkpoint.
+        </div>
+        <div class="flex items-center gap-2">
+            <button onclick="createCheckpoint(); closeAllPopovers();" class="flex-1 py-1.5 px-2.5 rounded-lg text-xs font-medium bg-[#a6e3a1]/15 text-[#a6e3a1] hover:bg-[#a6e3a1]/25 border border-[#a6e3a1]/30 transition">
+                Novo Checkpoint
+            </button>
+            <button onclick="revertToCheckpoint()" class="py-1.5 px-2.5 rounded-lg text-xs font-medium bg-white/5 text-[#f38ba8] hover:bg-[#f38ba8]/15 border border-white/10 transition" title="Descartar alterações e voltar ao snapshot">
+                Restaurar
+            </button>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MAIN EDITOR WORKSPACE (Occupies 100% of remaining viewport)           -->
+    <!-- ===================================================================== -->
+    <main class="editor-wrapper" id="editor-wrapper" onclick="closeAllPopovers()">
+        <!-- Line Numbers & Checkpoint Diff Gutter -->
+        <div class="gutter" id="editor-gutter"></div>
+
+        <!-- Scrollable Code Area -->
+        <div class="code-scroll-area" id="code-scroll-area">
+            <div class="code-canvas" id="code-canvas">
+                <pre id="code-backdrop" aria-hidden="true"></pre>
+                <textarea id="code-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+            </div>
+        </div>
+
+        <!-- Subtle Floating Action Pill (Bottom-Right Corner for quick Checkpoint & Cursor Info) -->
+        <div class="fixed bottom-3 right-4 flex items-center gap-2.5 px-3 py-1.5 rounded-full border backdrop-blur-md shadow-lg z-20 text-[11px] font-mono"
+             style="background-color: rgba(17, 17, 27, 0.82); border-color: var(--border-subtle);">
+            <span id="cursor-pos" class="text-[#7f849c]">Ln 1, Col 1</span>
+            <span class="text-white/15">|</span>
+            <span id="file-lang-badge" class="text-[#fab387]">Rust</span>
+            <span class="text-white/15">|</span>
+            <button onclick="createCheckpoint()" class="flex items-center gap-1 text-[#a6e3a1] hover:underline font-medium">
+                <i data-lucide="bookmark-check" class="w-3 h-3"></i>
+                <span>Salvar Checkpoint</span>
+            </button>
+        </div>
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- SHELL SCRIPT EXECUTION DRAWER (.sh Output for Terminal/Build/Run)     -->
+    <!-- ===================================================================== -->
+    <div id="shell-drawer" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[640px] max-w-[calc(100vw-24px)] rounded-xl border shadow-2xl z-40 overflow-hidden animate-pop"
+         style="background-color: #11111b; border-color: rgba(255,255,255,0.14);">
+        <div class="px-3.5 py-2 border-b flex items-center justify-between" style="border-color: var(--border-subtle); background-color: rgba(255,255,255,0.03);">
+            <div class="flex items-center gap-2">
+                <span id="shell-status-dot" class="w-2 h-2 rounded-full bg-[#a6e3a1] animate-pulse"></span>
+                <span id="shell-title" class="text-xs font-mono font-semibold text-[#cdd6f4]">./scripts/build.sh</span>
+                <span id="shell-subtitle" class="text-[11px] text-[#7f849c]">— executando na raiz</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+                <button id="btn-edit-script" onclick="editCurrentShellScript()" class="px-2 py-0.5 rounded text-[11px] font-mono bg-white/5 hover:bg-white/10 text-[#89b4fa] border border-white/10 transition">
+                    Editar .sh
+                </button>
+                <button onclick="closeShellDrawer()" class="p-1 rounded hover:bg-white/10 text-[#7f849c] hover:text-white transition">
+                    <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                </button>
+            </div>
+        </div>
+        <div id="shell-output" class="p-3.5 font-mono text-xs leading-relaxed max-h-[220px] overflow-y-auto text-[#cdd6f4] space-y-1">
+            <!-- Dynamic shell output -->
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- SETTINGS & NEW PROJECT TEMPLATE MODAL                                 -->
+    <!-- ===================================================================== -->
+    <div id="modal-settings" class="hidden fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+        <div class="w-full max-w-[560px] rounded-2xl border shadow-2xl overflow-hidden animate-pop"
+             style="background-color: var(--bg-surface); border-color: rgba(255,255,255,0.14);">
+            
+            <!-- Modal Header -->
+            <div class="px-5 py-3.5 border-b flex items-center justify-between" style="border-color: var(--border-subtle); background-color: rgba(0,0,0,0.15);">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="sliders-horizontal" class="w-4 h-4 text-[#cba6f7]"></i>
+                    <h2 class="text-sm font-semibold text-[#cdd6f4]">Configurações & Templates de Projeto</h2>
+                </div>
+                <button onclick="closeSettingsModal()" class="p-1 rounded-lg hover:bg-white/10 text-[#7f849c] hover:text-white">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <!-- Modal Tabs -->
+            <div class="flex border-b px-5 gap-4 text-xs font-medium" style="border-color: var(--border-subtle);">
+                <button id="tab-btn-appearance" onclick="switchSettingsTab('appearance')" class="py-2.5 border-b-2 border-[#cba6f7] text-[#cdd6f4]">
+                    Aparência & Fonte
+                </button>
+                <button id="tab-btn-templates" onclick="switchSettingsTab('templates')" class="py-2.5 border-b-2 border-transparent text-[#7f849c] hover:text-[#cdd6f4]">
+                    Novo Projeto & Templates
+                </button>
+                <button id="tab-btn-scripts" onclick="switchSettingsTab('scripts')" class="py-2.5 border-b-2 border-transparent text-[#7f849c] hover:text-[#cdd6f4]">
+                    Scripts (.sh)
+                </button>
+            </div>
+
+            <!-- Tab 1: Appearance & Font -->
+            <div id="tab-appearance" class="p-5 space-y-5">
+                <div>
+                    <label class="block text-xs font-medium text-[#a6adc8] mb-2">Tema / Cor de Fundo do Editor</label>
+                    <div class="grid grid-cols-4 gap-2.5">
+                        <button onclick="applyTheme('#181825', '#11111b', '#cdd6f4')" class="p-2.5 rounded-xl border border-white/10 hover:border-[#fab387] text-left transition bg-[#181825]">
+                            <div class="w-4 h-4 rounded-full bg-[#fab387] mb-1.5"></div>
+                            <div class="text-[11px] font-medium text-[#cdd6f4]">Catppuccin</div>
+                            <div class="text-[10px] text-[#7f849c]">#181825</div>
+                        </button>
+                        <button onclick="applyTheme('#1a1b26', '#16161e', '#c0caf5')" class="p-2.5 rounded-xl border border-white/10 hover:border-[#89b4fa] text-left transition bg-[#1a1b26]">
+                            <div class="w-4 h-4 rounded-full bg-[#7aa2f7] mb-1.5"></div>
+                            <div class="text-[11px] font-medium text-[#c0caf5]">Tokyo Night</div>
+                            <div class="text-[10px] text-[#565f89]">#1a1b26</div>
+                        </button>
+                        <button onclick="applyTheme('#0d1117', '#010409', '#e6edf3')" class="p-2.5 rounded-xl border border-white/10 hover:border-[#a6e3a1] text-left transition bg-[#0d1117]">
+                            <div class="w-4 h-4 rounded-full bg-[#3fb950] mb-1.5"></div>
+                            <div class="text-[11px] font-medium text-[#e6edf3]">Obsidian</div>
+                            <div class="text-[10px] text-[#8b949e]">#0d1117</div>
+                        </button>
+                        <div class="p-2.5 rounded-xl border border-white/10 flex flex-col justify-between bg-black/20">
+                            <label class="text-[11px] font-medium text-[#cdd6f4] cursor-pointer flex items-center justify-between">
+                                <span>Custom</span>
+                                <input type="color" id="custom-bg-picker" value="#181825" onchange="applyTheme(this.value, this.value, '#cdd6f4')" class="w-5 h-5 rounded cursor-pointer bg-transparent border-0">
+                            </label>
+                            <span class="text-[10px] text-[#7f849c]">Seletor Livre</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-medium text-[#a6adc8] mb-1.5">Família da Fonte</label>
+                        <select id="select-font-family" onchange="updateEditorTypography()" class="w-full rounded-lg px-3 py-2 text-xs font-mono border outline-none" style="background-color: rgba(0,0,0,0.25); border-color: var(--border-subtle); color: var(--text-primary);">
+                            <option value="'JetBrains Mono', monospace">JetBrains Mono (Padrão)</option>
+                            <option value="'Fira Code', monospace">Fira Code</option>
+                            <option value="monospace">System Monospace</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-[#a6adc8] mb-1.5">Tamanho da Fonte: <span id="font-size-val" class="text-[#fab387] font-mono">14px</span></label>
+                        <input type="range" id="range-font-size" min="12" max="20" value="14" oninput="updateEditorTypography()" class="w-full accent-[#fab387] mt-2 cursor-pointer">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tab 2: New Project from Template -->
+            <div id="tab-templates" class="hidden p-5 space-y-4">
+                <div>
+                    <label class="block text-xs font-medium text-[#a6adc8] mb-1.5">Nome da Nova Pasta do Projeto</label>
+                    <input type="text" id="new-project-name" value="meu-projeto-rust" class="w-full rounded-lg px-3 py-2 text-xs font-mono border outline-none focus:border-[#fab387]" style="background-color: rgba(0,0,0,0.25); border-color: var(--border-subtle); color: var(--text-primary);">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-[#a6adc8] mb-2">Escolha um Template Base</label>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5" id="template-cards">
+                        <div onclick="selectTemplate('rust-cli', this)" class="tpl-card cursor-pointer p-3 rounded-xl border border-[#fab387] bg-[#fab387]/10">
+                            <div class="text-xs font-semibold text-[#fab387] mb-1">Rust Binary</div>
+                            <p class="text-[10px] text-[#a6adc8]">Cargo + build.sh + run.sh prontos para CLI.</p>
+                        </div>
+                        <div onclick="selectTemplate('rust-wasm', this)" class="tpl-card cursor-pointer p-3 rounded-xl border border-white/10 bg-black/20 hover:border-white/25">
+                            <div class="text-xs font-semibold text-[#89b4fa] mb-1">Rust Wayland UI</div>
+                            <p class="text-[10px] text-[#a6adc8]">Janela nativa leve com smithay/winit.</p>
+                        </div>
+                        <div onclick="selectTemplate('ai-agent', this)" class="tpl-card cursor-pointer p-3 rounded-xl border border-white/10 bg-black/20 hover:border-white/25">
+                            <div class="text-xs font-semibold text-[#a6e3a1] mb-1">Rust + AI Agent</div>
+                            <p class="text-[10px] text-[#a6adc8]">Inclui terminal.sh configurado para agente CLI.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="pt-2 flex justify-end">
+                    <button onclick="createNewProjectFromTemplate()" class="px-4 py-2 rounded-lg text-xs font-semibold bg-[#fab387] text-[#11111b] hover:opacity-90 transition flex items-center gap-1.5">
+                        <i data-lucide="folder-plus" class="w-3.5 h-3.5"></i>
+                        <span>Criar & Abrir Projeto</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Tab 3: Configure .sh Scripts -->
+            <div id="tab-scripts" class="hidden p-5 space-y-3">
+                <p class="text-xs text-[#a6adc8]">
+                    Os botões da barra superior executam diretamente os arquivos <code class="text-[#fab387]">.sh</code> da raiz do projeto. Clique abaixo para abrir e editar qualquer script no editor principal:
+                </p>
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between p-2.5 rounded-lg border border-white/10 bg-black/20">
+                        <div>
+                            <div class="text-xs font-mono font-semibold text-[#94e2d5]">scripts/terminal.sh</div>
+                            <div class="text-[11px] text-[#7f849c]">Abre o terminal do sistema ou agente de IA na raiz</div>
+                        </div>
+                        <button onclick="openFile('scripts/terminal.sh'); closeSettingsModal();" class="px-2.5 py-1 rounded text-xs bg-white/10 hover:bg-white/15 text-white">Editar</button>
+                    </div>
+                    <div class="flex items-center justify-between p-2.5 rounded-lg border border-white/10 bg-black/20">
+                        <div>
+                            <div class="text-xs font-mono font-semibold text-[#f9e2af]">scripts/build.sh</div>
+                            <div class="text-[11px] text-[#7f849c]">Compila o código fonte do projeto</div>
+                        </div>
+                        <button onclick="openFile('scripts/build.sh'); closeSettingsModal();" class="px-2.5 py-1 rounded text-xs bg-white/10 hover:bg-white/15 text-white">Editar</button>
+                    </div>
+                    <div class="flex items-center justify-between p-2.5 rounded-lg border border-white/10 bg-black/20">
+                        <div>
+                            <div class="text-xs font-mono font-semibold text-[#a6e3a1]">scripts/run.sh</div>
+                            <div class="text-[11px] text-[#7f849c]">Executa o binário gerado após a compilação</div>
+                        </div>
+                        <button onclick="openFile('scripts/run.sh'); closeSettingsModal();" class="px-2.5 py-1 rounded text-xs bg-white/10 hover:bg-white/15 text-white">Editar</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Subtle Toast Notification -->
+    <div id="toast" class="hidden fixed top-[46px] left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full border shadow-xl text-xs font-medium z-50 flex items-center gap-2 animate-pop"
+         style="background-color: #1e1e2e; border-color: rgba(166, 227, 161, 0.35); color: #a6e3a1;">
+        <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+        <span id="toast-msg">Checkpoint salvo!</span>
+    </div>
+
+    <script>
+        // =========================================================================
+        // 1. VIRTUAL FILE SYSTEM & INITIAL PROJECT DATA (9 Files for 3x3 Grid)
+        // =========================================================================
+        const projectFiles = {
+            'src/main.rs': {
+                name: 'main.rs',
+                folder: 'src',
+                lang: 'Rust',
+                color: '#fab387',
+                content: `use std::fs;\nuse std::process::Command;\n\nmod parser;\nmod config;\n\n/// Ponto de entrada principal da FocusIDE\nfn main() {\n    let workspace = config::load_workspace(".");\n    println!("Iniciando FocusIDE em: {}", workspace.root_name);\n\n    // Inicializa buffer de texto minimalista\n    let mut buffer = fs::read_to_string("src/lib.rs")\n        .unwrap_or_else(|_| String::from("// Novo arquivo"));\n\n    // Salva primeiro checkpoint local em memória\n    let checkpoint = buffer.clone();\n    buffer.push_str("\\n// Edite este código e clique em Checkpoint!");\n\n    let changes = parser::diff_lines(&checkpoint, &buffer);\n    println!("Linhas modificadas desde o checkpoint: {}", changes);\n}`
+            },
+            'src/lib.rs': {
+                name: 'lib.rs',
+                folder: 'src',
+                lang: 'Rust',
+                color: '#fab387',
+                content: `pub struct Checkpoint {\n    pub id: u64,\n    pub snapshot: String,\n    pub timestamp: String,\n}\n\nimpl Checkpoint {\n    pub fn capture(id: u64, content: &str) -> Self {\n        Self {\n            id,\n            snapshot: content.to_string(),\n            timestamp: String::from("local-now"),\n        }\n    }\n}`
+            },
+            'Cargo.toml': {
+                name: 'Cargo.toml',
+                folder: '',
+                lang: 'TOML',
+                color: '#f38ba8',
+                content: `[package]\nname = "focus-ide-rust"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n# Zero dependências pesadas para máxima velocidade\nsimilar = "2.4"\nserde = { version = "1.0", features = ["derive"] }`
+            },
+            'scripts/build.sh': {
+                name: 'build.sh',
+                folder: 'scripts',
+                lang: 'Shell',
+                color: '#f9e2af',
+                content: `#!/usr/bin/env bash\nset -e\n\necho "[build.sh] Compilando projeto Rust em modo release..."\ncargo build --release\necho "[build.sh] Binário gerado com sucesso em ./target/release/focus-ide-rust"`
+            },
+            'scripts/run.sh': {
+                name: 'run.sh',
+                folder: 'scripts',
+                lang: 'Shell',
+                color: '#a6e3a1',
+                content: `#!/usr/bin/env bash\nset -e\n\necho "[run.sh] Executando binário compilado..."\n./target/release/focus-ide-rust --minimal`
+            },
+            'scripts/terminal.sh': {
+                name: 'terminal.sh',
+                folder: 'scripts',
+                lang: 'Shell',
+                color: '#94e2d5',
+                content: `#!/usr/bin/env bash\n# Script executado pelo botão 'Terminal' da barra superior.\n# Você pode customizar para abrir um agente de IA na pasta raiz!\n\ncd "$(dirname "$0")/.."\necho "Abrindo terminal na raiz: $(pwd)"\n# Exemplo: claude-code . || aider || $SHELL\nexec $SHELL`
+            },
+            'src/parser.rs': {
+                name: 'parser.rs',
+                folder: 'src',
+                lang: 'Rust',
+                color: '#fab387',
+                content: `/// Calcula rapidamente quantas linhas mudaram em relação ao checkpoint\npub fn diff_lines(base: &str, current: &str) -> usize {\n    let base_lines: Vec<&str> = base.lines().collect();\n    let curr_lines: Vec<&str> = current.lines().collect();\n\n    let mut diff_count = 0;\n    for (i, line) in curr_lines.iter().enumerate() {\n        match base_lines.get(i) {\n            Some(old) if old != line => diff_count += 1,\n            None => diff_count += 1,\n            _ => {}\n        }\n    }\n    diff_count\n}`
+            },
+            'src/config.rs': {
+                name: 'config.rs',
+                folder: 'src',
+                lang: 'Rust',
+                color: '#fab387',
+                content: `pub struct WorkspaceConfig {\n    pub root_name: String,\n    pub bg_color: String,\n    pub font_family: String,\n}\n\npub fn load_workspace(path: &str) -> WorkspaceConfig {\n    WorkspaceConfig {\n        root_name: String::from("focus-ide-rust"),\n        bg_color: String::from("#181825"),\n        font_family: String::from("JetBrains Mono"),\n    }\n}`
+            },
+            'src/utils.rs': {
+                name: 'utils.rs',
+                folder: 'src',
+                lang: 'Rust',
+                color: '#fab387',
+                content: `/// Utilitários leves de sistema de arquivos\npub fn is_hidden(entry_name: &str) -> bool {\n    entry_name.starts_with('.') || entry_name == "target"\n}`
+            }
+        };
+
+        // Recent 9 files order (Strictly 9 items for the 3x3 grid)
+        let recentFilesOrder = [
+            'src/main.rs',
+            'src/lib.rs',
+            'Cargo.toml',
+            'scripts/build.sh',
+            'scripts/run.sh',
+            'scripts/terminal.sh',
+            'src/parser.rs',
+            'src/config.rs',
+            'src/utils.rs'
+        ];
+
+        // Local Checkpoints map per file: filePath -> { content, time }
+        const checkpoints = {};
+        Object.keys(projectFiles).forEach(path => {
+            checkpoints[path] = {
+                content: projectFiles[path].content,
+                time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+            };
+        });
+
+        let activeFilePath = 'src/main.rs';
+        let activeShellScript = 'scripts/build.sh';
+        let selectedTemplate = 'rust-cli';
+        let expandedFolders = { 'src': true, 'scripts': true };
+
+        // =========================================================================
+        // 2. DOM REFERENCES & INITIALIZATION
+        // =========================================================================
+        const textarea = document.getElementById('code-textarea');
+        const backdrop = document.getElementById('code-backdrop');
+        const gutter = document.getElementById('editor-gutter');
+        const scrollArea = document.getElementById('code-scroll-area');
+
+        window.onload = function () {
+            lucide.createIcons();
+            renderRecentGrid();
+            renderProjectTree();
+            openFile('src/main.rs', false);
+        };
+
+        // =========================================================================
+        // 3. EDITOR CORE: SYNTAX HIGHLIGHTING, GUTTER & CHECKPOINT DIFFS
+        // =========================================================================
+        function escapeHtml(str) {
+            return str
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;");
+        }
+
+        function highlightCode(code, lang) {
+            let escaped = escapeHtml(code);
+
+            if (lang === 'Rust') {
+                // Comments
+                escaped = escaped.replace(/(\/\/.*)/g, '<span class="tok-com">$1</span>');
+                // Strings
+                escaped = escaped.replace(/(&quot;.*?&quot;|".*?")/g, '<span class="tok-str">$1</span>');
+                // Macros
+                escaped = escaped.replace(/\b([a-z_]+!)/g, '<span class="tok-macro">$1</span>');
+                // Keywords
+                escaped = escaped.replace(/\b(fn|let|mut|pub|struct|impl|use|mod|for|in|match|if|else|return|self|Self|while|loop)\b/g, '<span class="tok-kw">$1</span>');
+                // Types
+                escaped = escaped.replace(/\b(String|Vec|usize|u64|i32|bool|Option|Some|None|Result|Ok|Err|Checkpoint|WorkspaceConfig)\b/g, '<span class="tok-type">$1</span>');
+                // Numbers
+                escaped = escaped.replace(/\b(\d+)\b/g, '<span class="tok-num">$1</span>');
+            } else if (lang === 'Shell') {
+                escaped = escaped.replace(/(#.*)/g, '<span class="tok-com">$1</span>');
+                escaped = escaped.replace(/(".*?")/g, '<span class="tok-str">$1</span>');
+                escaped = escaped.replace(/\b(echo|cd|exec|set|cargo)\b/g, '<span class="tok-kw">$1</span>');
+            } else if (lang === 'TOML') {
+                escaped = escaped.replace(/(#.*)/g, '<span class="tok-com">$1</span>');
+                escaped = escaped.replace(/^(\[.*?\])/gm, '<span class="tok-type">$1</span>');
+                escaped = escaped.replace(/(".*?")/g, '<span class="tok-str">$1</span>');
+            }
+
+            // Ensure trailing newline renders properly in <pre>
+            if (escaped.endsWith('\n')) {
+                escaped += ' ';
+            }
+            return escaped;
+        }
+
+        function updateEditorView() {
+            const currentCode = textarea.value;
+            projectFiles[activeFilePath].content = currentCode;
+
+            const fileObj = projectFiles[activeFilePath];
+            backdrop.innerHTML = highlightCode(currentCode, fileObj.lang);
+
+            // Auto-expand canvas dimensions to match content so scrollbars work cleanly
+            const lines = currentCode.split('\n');
+            const maxLineLen = lines.reduce((max, l) => Math.max(max, l.length), 40);
+            const canvas = document.getElementById('code-canvas');
+            canvas.style.height = Math.max(scrollArea.clientHeight, lines.length * 24 + 260) + 'px';
+            canvas.style.width = Math.max(scrollArea.clientWidth, maxLineLen * 9.5 + 120) + 'px';
+
+            // Compare against saved Checkpoint
+            const cp = checkpoints[activeFilePath];
+            const baseLines = cp ? cp.content.split('\n') : [];
+
+            let gutterHtml = '';
+            let addedCount = 0;
+            let modifiedCount = 0;
+
+            for (let i = 0; i < lines.length; i++) {
+                let diffClass = '';
+                if (i >= baseLines.length) {
+                    diffClass = 'diff-added';
+                    addedCount++;
+                } else if (lines[i] !== baseLines[i]) {
+                    diffClass = 'diff-modified';
+                    modifiedCount++;
+                }
+
+                gutterHtml += `
+                    <div class="gutter-line">
+                        ${diffClass ? `<span class="diff-indicator ${diffClass}"></span>` : ''}
+                        <span>${i + 1}</span>
+                    </div>
+                `;
+            }
+
+            gutter.innerHTML = gutterHtml;
+
+            // Update Checkpoint badge & summary
+            const totalDiffs = addedCount + modifiedCount;
+            const badge = document.getElementById('diff-badge');
+            const summaryBox = document.getElementById('cp-summary-box');
+
+            if (totalDiffs > 0) {
+                badge.textContent = totalDiffs;
+                badge.classList.remove('hidden');
+                summaryBox.innerHTML = `
+                    <div class="text-[#a6e3a1]">+ ${addedCount} linha(s) adicionada(s)</div>
+                    <div class="text-[#f9e2af]">~ ${modifiedCount} linha(s) modificada(s)</div>
+                    <div class="text-[#7f849c] mt-1">Último checkpoint: ${cp.time}</div>
+                `;
+            } else {
+                badge.classList.add('hidden');
+                summaryBox.innerHTML = `
+                    <div class="text-[#a6adc8]">✓ Código idêntico ao checkpoint</div>
+                    <div class="text-[#7f849c] mt-1">Salvo às ${cp ? cp.time : '--:--'}</div>
+                `;
+            }
+
+            updateCursorPosition();
+        }
+
+        function updateCursorPosition() {
+            const pos = textarea.selectionStart;
+            const textBefore = textarea.value.substring(0, pos);
+            const lines = textBefore.split('\n');
+            const ln = lines.length;
+            const col = lines[lines.length - 1].length + 1;
+            document.getElementById('cursor-pos').textContent = `Ln ${ln}, Col ${col}`;
+        }
+
+        // Sync scrolling between gutter and code area
+        scrollArea.addEventListener('scroll', () => {
+            gutter.scrollTop = scrollArea.scrollTop;
+        });
+
+        textarea.addEventListener('input', updateEditorView);
+        textarea.addEventListener('click', updateCursorPosition);
+        textarea.addEventListener('keyup', updateCursorPosition);
+
+        // Support Tab key indentation in editor
+        textarea.addEventListener('keydown', (e) => {
+            if (e.key === 'Tab') {
+                e.preventDefault();
+                const start = textarea.selectionStart;
+                const end = textarea.selectionEnd;
+                textarea.value = textarea.value.substring(0, start) + '    ' + textarea.value.substring(end);
+                textarea.selectionStart = textarea.selectionEnd = start + 4;
+                updateEditorView();
+            }
+        });
+
+        // =========================================================================
+        // 4. CHECKPOINT SYSTEM (Local Snapshot & Diff)
+        // =========================================================================
+        function createCheckpoint() {
+            const now = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            checkpoints[activeFilePath] = {
+                content: textarea.value,
+                time: now
+            };
+            document.getElementById('cp-timestamp').textContent = now;
+            updateEditorView();
+            showToast(`Checkpoint salvo para ${projectFiles[activeFilePath].name} (${now})`);
+        }
+
+        function revertToCheckpoint() {
+            const cp = checkpoints[activeFilePath];
+            if (!cp) return;
+            textarea.value = cp.content;
+            updateEditorView();
+            closeAllPopovers();
+            showToast(`Restaurado para o checkpoint de ${cp.time}`);
+        }
+
+        // =========================================================================
+        // 5. NAVIGATION: 3x3 RECENT FILES GRID & PROJECT FILE TREE
+        // =========================================================================
+        function openFile(path, closeMenus = true) {
+            if (!projectFiles[path]) return;
+            activeFilePath = path;
+            const file = projectFiles[path];
+
+            // Move to front of recent 9 list (keeping strictly 9 items)
+            recentFilesOrder = [path, ...recentFilesOrder.filter(p => p !== path)].slice(0, 9);
+
+            textarea.value = file.content;
+            document.getElementById('active-file-path').textContent = path;
+            document.getElementById('active-file-dot').style.backgroundColor = file.color;
+            document.getElementById('file-lang-badge').textContent = file.lang;
+            document.getElementById('cp-timestamp').textContent = checkpoints[path]?.time || 'Agora';
+
+            updateEditorView();
+            renderRecentGrid();
+            renderProjectTree();
+
+            if (closeMenus) closeAllPopovers();
+            textarea.focus();
+        }
+
+        function renderRecentGrid() {
+            const grid = document.getElementById('recent-grid');
+            // Always strictly 9 items (3x3 without scroll)
+            const items = recentFilesOrder.slice(0, 9);
+
+            grid.innerHTML = items.map(path => {
+                const file = projectFiles[path];
+                const isActive = path === activeFilePath;
+                return `
+                    <button onclick="openFile('${path}')"
+                        class="flex flex-col items-start justify-between p-2.5 rounded-lg border text-left transition h-[68px] ${
+                            isActive
+                                ? 'bg-[#fab387]/15 border-[#fab387]/50'
+                                : 'bg-black/25 border-white/[0.06] hover:bg-white/[0.06] hover:border-white/20'
+                        }">
+                        <div class="flex items-center justify-between w-full">
+                            <span class="w-2 h-2 rounded-full" style="background-color: ${file.color}"></span>
+                            <span class="text-[9px] font-mono text-[#7f849c]">${file.lang}</span>
+                        </div>
+                        <div class="w-full overflow-hidden">
+                            <div class="text-xs font-mono font-medium text-[#cdd6f4] truncate">${file.name}</div>
+                            <div class="text-[10px] font-mono text-[#7f849c] truncate">${file.folder ? file.folder + '/' : './'}</div>
+                        </div>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function toggleFolder(folderName) {
+            expandedFolders[folderName] = !expandedFolders[folderName];
+            renderProjectTree();
+        }
+
+        function renderProjectTree() {
+            const treeContainer = document.getElementById('project-tree-list');
+            const folders = ['src', 'scripts'];
+            const rootFiles = Object.keys(projectFiles).filter(p => !projectFiles[p].folder);
+
+            let html = '';
+
+            // Render Folders
+            folders.forEach(folder => {
+                const isOpen = expandedFolders[folder];
+                const filesInFolder = Object.keys(projectFiles).filter(p => projectFiles[p].folder === folder);
+
+                html += `
+                    <div>
+                        <button onclick="toggleFolder('${folder}')" class="w-full flex items-center gap-1.5 px-2 py-1 rounded hover:bg-white/5 text-[#a6adc8] text-left">
+                            <i data-lucide="${isOpen ? 'chevron-down' : 'chevron-right'}" class="w-3 h-3 text-[#7f849c]"></i>
+                            <i data-lucide="folder" class="w-3.5 h-3.5 text-[#89b4fa]"></i>
+                            <span>${folder}/</span>
+                        </button>
+                        ${isOpen ? `<div class="pl-4 space-y-0.5 mt-0.5 border-l border-white/10 ml-3">` : '<div class="hidden">'}
+                            ${filesInFolder.map(path => {
+                                const f = projectFiles[path];
+                                const active = path === activeFilePath;
+                                return `
+                                    <button onclick="openFile('${path}')" class="w-full flex items-center justify-between px-2 py-1 rounded text-left transition ${
+                                        active ? 'bg-[#89b4fa]/15 text-[#cdd6f4] font-medium' : 'text-[#a6adc8] hover:bg-white/5'
+                                    }">
+                                        <span class="flex items-center gap-1.5 truncate">
+                                            <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: ${f.color}"></span>
+                                            <span class="truncate">${f.name}</span>
+                                        </span>
+                                    </button>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+                `;
+            });
+
+            // Render Root Files (e.g. Cargo.toml)
+            rootFiles.forEach(path => {
+                const f = projectFiles[path];
+                const active = path === activeFilePath;
+                html += `
+                    <button onclick="openFile('${path}')" class="w-full flex items-center gap-1.5 px-2 py-1 rounded text-left transition ${
+                        active ? 'bg-[#89b4fa]/15 text-[#cdd6f4] font-medium' : 'text-[#a6adc8] hover:bg-white/5'
+                    }">
+                        <span class="w-1.5 h-1.5 rounded-full ml-1 shrink-0" style="background-color: ${f.color}"></span>
+                        <span>${f.name}</span>
+                    </button>
+                `;
+            });
+
+            treeContainer.innerHTML = html;
+            lucide.createIcons();
+        }
+
+        // =========================================================================
+        // 6. SHELL SCRIPT RUNNERS (Terminal, Compilar, Executar)
+        // =========================================================================
+        function runShellAction(action) {
+            closeAllPopovers();
+            const drawer = document.getElementById('shell-drawer');
+            const title = document.getElementById('shell-title');
+            const subtitle = document.getElementById('shell-subtitle');
+            const output = document.getElementById('shell-output');
+            const dot = document.getElementById('shell-status-dot');
+            const projName = document.getElementById('project-root-label').textContent.trim();
+
+            drawer.classList.remove('hidden');
+
+            if (action === 'terminal') {
+                activeShellScript = 'scripts/terminal.sh';
+                title.textContent = './scripts/terminal.sh';
+                subtitle.textContent = `— terminal na raiz (${projName})`;
+                dot.className = 'w-2 h-2 rounded-full bg-[#94e2d5]';
+                output.innerHTML = `
+                    <div class="text-[#7f849c]">$ bash ./scripts/terminal.sh</div>
+                    <div class="text-[#94e2d5]">[FocusIDE] Abrindo terminal padrão do sistema em: ~/projetos/${projName}</div>
+                    <div class="text-[#a6adc8]">Dica: Edite <span class="text-[#fab387]">scripts/terminal.sh</span> para iniciar automaticamente seu agente de IA favorito (ex: claude, aider, codex) nesta pasta.</div>
+                    <div class="mt-2 flex items-center gap-1 text-[#a6e3a1]">
+                        <span>➜</span>
+                        <span class="text-[#89b4fa]">${projName}</span>
+                        <span class="text-white/50">git:(main)</span>
+                        <span class="animate-pulse">▋</span>
+                    </div>
+                `;
+            } else if (action === 'build') {
+                activeShellScript = 'scripts/build.sh';
+                title.textContent = './scripts/build.sh';
+                subtitle.textContent = '— compilando projeto';
+                dot.className = 'w-2 h-2 rounded-full bg-[#f9e2af] animate-ping';
+                output.innerHTML = `<div class="text-[#f9e2af]">Executando script de compilação...</div>`;
+
+                setTimeout(() => {
+                    dot.className = 'w-2 h-2 rounded-full bg-[#a6e3a1]';
+                    output.innerHTML = `
+                        <div class="text-[#7f849c]">$ bash ./scripts/build.sh</div>
+                        <div class="text-[#a6adc8]">   Compiling ${projName} v0.1.0 (/home/user/${projName})</div>
+                        <div class="text-[#a6e3a1] font-medium">    Finished release [optimized] target(s) in 0.84s</div>
+                        <div class="text-[#7f849c] text-[11px] mt-1">Pronto! Clique em 'Executar' para rodar o binário compilado.</div>
+                    `;
+                }, 420);
+            } else if (action === 'run') {
+                activeShellScript = 'scripts/run.sh';
+                title.textContent = './scripts/run.sh';
+                subtitle.textContent = '— executando binário';
+                dot.className = 'w-2 h-2 rounded-full bg-[#a6e3a1]';
+                output.innerHTML = `
+                    <div class="text-[#7f849c]">$ bash ./scripts/run.sh</div>
+                    <div class="text-[#cdd6f4]">Iniciando FocusIDE em: <span class="text-[#fab387]">${projName}</span></div>
+                    <div class="text-[#a6adc8]">Linhas modificadas desde o checkpoint: <span class="text-[#a6e3a1]">${document.getElementById('diff-badge').textContent || '0'}</span></div>
+                    <div class="text-[#7f849c] text-[11px] mt-1">[Processo finalizado com código 0]</div>
+                `;
+            }
+        }
+
+        function editCurrentShellScript() {
+            closeShellDrawer();
+            openFile(activeShellScript);
+        }
+
+        function closeShellDrawer() {
+            document.getElementById('shell-drawer').classList.add('hidden');
+        }
+
+        // =========================================================================
+        // 7. POPOVERS, SETTINGS MODAL & PROJECT TEMPLATES
+        // =========================================================================
+        function togglePopover(id) {
+            const el = document.getElementById(id);
+            const isHidden = el.classList.contains('hidden');
+            closeAllPopovers();
+            if (isHidden) {
+                el.classList.remove('hidden');
+            }
+        }
+
+        function closeAllPopovers() {
+            ['popover-recent', 'popover-tree', 'popover-checkpoint'].forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+        }
+
+        function openSettingsModal() {
+            closeAllPopovers();
+            document.getElementById('modal-settings').classList.remove('hidden');
+        }
+
+        function closeSettingsModal() {
+            document.getElementById('modal-settings').classList.add('hidden');
+        }
+
+        function switchSettingsTab(tab) {
+            ['appearance', 'templates', 'scripts'].forEach(t => {
+                document.getElementById(`tab-${t}`).classList.add('hidden');
+                const btn = document.getElementById(`tab-btn-${t}`);
+                btn.classList.remove('border-[#cba6f7]', 'text-[#cdd6f4]');
+                btn.classList.add('border-transparent', 'text-[#7f849c]');
+            });
+            document.getElementById(`tab-${tab}`).classList.remove('hidden');
+            const activeBtn = document.getElementById(`tab-btn-${tab}`);
+            activeBtn.classList.add('border-[#cba6f7]', 'text-[#cdd6f4]');
+            activeBtn.classList.remove('border-transparent', 'text-[#7f849c]');
+        }
+
+        function applyTheme(editorBg, barBg, textColor) {
+            document.documentElement.style.setProperty('--bg-editor', editorBg);
+            document.documentElement.style.setProperty('--bg-bar', barBg);
+            document.documentElement.style.setProperty('--text-primary', textColor);
+            showToast(`Cor de fundo atualizada (${editorBg})`);
+        }
+
+        function updateEditorTypography() {
+            const font = document.getElementById('select-font-family').value;
+            const size = document.getElementById('range-font-size').value;
+            document.getElementById('font-size-val').textContent = size + 'px';
+            document.documentElement.style.setProperty('--editor-font', font);
+            document.documentElement.style.setProperty('--editor-font-size', size + 'px');
+            updateEditorView();
+        }
+
+        function selectTemplate(tpl, cardEl) {
+            selectedTemplate = tpl;
+            document.querySelectorAll('.tpl-card').forEach(c => {
+                c.classList.remove('border-[#fab387]', 'bg-[#fab387]/10');
+                c.classList.add('border-white/10', 'bg-black/20');
+            });
+            cardEl.classList.remove('border-white/10', 'bg-black/20');
+            cardEl.classList.add('border-[#fab387]', 'bg-[#fab387]/10');
+        }
+
+        function createNewProjectFromTemplate() {
+            const rawName = document.getElementById('new-project-name').value.trim() || 'novo-projeto-rust';
+            const cleanName = rawName.replace(/\s+/g, '-').toLowerCase();
+
+            document.getElementById('project-root-label').textContent = cleanName;
+            document.getElementById('tree-root-name').textContent = cleanName + '/';
+
+            // Update main.rs & Cargo.toml based on template
+            projectFiles['Cargo.toml'].content = `[package]\nname = "${cleanName}"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n`;
+            if (selectedTemplate === 'ai-agent') {
+                projectFiles['scripts/terminal.sh'].content = `#!/usr/bin/env bash\n# Template Rust + AI Agent\ncd "$(dirname "$0")/.."\necho "Iniciando agente de IA no projeto ${cleanName}..."\nclaude-code . || $SHELL`;
+            }
+
+            // Reset checkpoints for new project
+            Object.keys(projectFiles).forEach(p => {
+                checkpoints[p] = {
+                    content: projectFiles[p].content,
+                    time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                };
+            });
+
+            openFile('src/main.rs');
+            closeSettingsModal();
+            showToast(`Projeto "${cleanName}" criado a partir do template!`);
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toast-msg').textContent = msg;
+            toast.classList.remove('hidden');
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 2600);
+        }
+    </script>
+</body>
+</html>
