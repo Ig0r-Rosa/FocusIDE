@@ -20,7 +20,7 @@ A IA, se quiser, entra pelo script do botão Terminal. O app só abre o terminal
 ## A tela
 
 ```
-[ Recentes ] [ Arquivos ] [ Config ]    nome-da-pasta    [ Checkpoint ] [ Scripts ▾ ] [ Terminal ] [ Compilar ] [ Executar ]
+[ Recentes ] [ Arquivos ] [ Config ]    nome-da-pasta    [ Scripts ▾ ] [ Checkpoint ] [ Terminal ] [ Compilar ] [ Executar ]
 ------------------------------------------------------------------------------------------------
   12 |  código
   13 |  código
@@ -29,8 +29,8 @@ A IA, se quiser, entra pelo script do botão Terminal. O app só abre o terminal
 | Lugar | O que mostra |
 |---|---|
 | Esquerda | 3 botões: Recentes, Arquivos, Config |
-| Centro | Só o nome da pasta raiz |
-| Direita | Checkpoint, menu de scripts extras, Terminal, Compilar, Executar |
+| Centro | Nome da pasta raiz, sempre no meio da barra inteira |
+| Direita | Menu de scripts extras, Checkpoint, Terminal, Compilar, Executar |
 | Abaixo | O editor, ocupando o resto da janela |
 | Rodapé fino | Linha, coluna e linguagem do arquivo aberto |
 
@@ -39,10 +39,10 @@ A IA, se quiser, entra pelo script do botão Terminal. O app só abre o terminal
 | Botão | Abre | Regra |
 |---|---|---|
 | Recentes | Grade 3×3 | Só os 9 últimos editados. Sem rolagem |
-| Arquivos | Árvore da pasta | Com rolagem. Toda a raiz do projeto |
+| Projeto | Grade da pasta atual | Favoritos na frente. Voltar, trocar, novo arquivo e nova pasta |
 | Config | Aparência, scripts e projeto novo | Cor de fundo, fonte, templates |
 | Checkpoint | Cópia do arquivo atual | Depois marca linha nova (verde) e linha mudada (amarelo) |
-| Scripts ▾ | Outros `.sh` da pasta `scripts/` | Fica à esquerda do Terminal. Os 3 nomes padrão não entram aqui |
+| Scripts ▾ | Outros `.sh` da pasta `scripts/` | Fica à esquerda do Checkpoint. Os 3 nomes padrão não entram aqui |
 | Terminal | `scripts/terminal.sh` | Abre o terminal do sistema na raiz. O script pode chamar um agente |
 | Compilar | `scripts/build.sh` | O script compila. O app não sabe a linguagem |
 | Executar | `scripts/run.sh` | O script abre o que foi compilado |
@@ -102,13 +102,22 @@ Cada etapa só começa quando a anterior abre e fecha sem quebrar.
 | 4 | Checkpoint | Marca verde/amarelo e restaura a cópia |
 | 5 | Config | Muda cor e fonte, cria projeto a partir de template |
 
-Templates da etapa 5, iguais ao protótipo:
+Templates da etapa 5. Criar um projeto copia a pasta inteira.
 
-| Template | O que já vem |
+| Pasta | Base | O que já vem |
+|---|---|---|
+| `templates/TemplateCpp` | `~/Projetos/TemplateCpp` | `main.cpp`, `scripts/`, saída em `compilado/` |
+| `templates/TemplateRust` | `~/Projetos/TemplateRust` | `Cargo.toml`, `src/main.rs`, `scripts/`, saída em `compilado/` |
+
+Dentro de `scripts/` de cada template:
+
+| Arquivo | Função |
 |---|---|
-| Rust simples | `Cargo.toml`, `src/main.rs` e a pasta `scripts/` com os 3 arquivos |
-| Janela Rust | Mesma base, `run.sh` abre uma janela |
-| Rust + agente | `terminal.sh` já preparado para chamar o agente |
+| `requirements.txt` | Pacotes necessários, um por linha |
+| `instalar.sh` | Instala o que falta e atualiza se já existir versão nova |
+| `build.sh` | Compila. Se o compilador não existir, chama `instalar.sh` |
+| `run.sh` | Abre o `compilado/executavel` |
+| `terminal.sh` | Abre o terminal do sistema na pasta do projeto |
 
 ## Pastas do código
 
@@ -132,11 +141,12 @@ templates/         modelos da etapa 5
 | Ponto | Proposta |
 |---|---|
 | Sistema | Linux |
+| Janela | Abre no tamanho normal (1100×700), sem maximizar |
 | Visual | GTK 4, no estilo do protótipo (fundo escuro) |
 | Arquivos abertos | Um |
 | Checkpoint | Por arquivo, não do projeto inteiro |
 | Terminal | App de terminal do sistema, não um painel dentro da IDE |
 | Compilar / Executar | Só rodam o `.sh` padrão. A saída aparece num aviso curto |
-| Scripts extras | Ficam em `scripts/`, no menu à esquerda do Terminal. Clicar roda |
+| Scripts extras | Ficam em `scripts/`, no menu à esquerda do Checkpoint. Clicar roda |
 
 Se algum ponto dessa tabela mudar, o plano muda junto. O repositório git fica para você criar.

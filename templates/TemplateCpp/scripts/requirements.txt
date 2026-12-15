@@ -1,0 +1,2 @@
+# Pacotes do sistema. Um por linha.
+gcc

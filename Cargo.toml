@@ -1,0 +1,11 @@
+[package]
+name = "focuside"
+version = "0.1.0"
+edition = "2021"
+description = "IDE mínima em Rust: um editor, uma barra e scripts do próprio projeto."
+
+[dependencies]
+gdk-pixbuf = "0.20"
+gtk4 = { version = "0.9", features = ["v4_12"] }
+sourceview5 = "0.9"
+vte4 = "0.8"

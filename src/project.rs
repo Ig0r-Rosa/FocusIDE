@@ -1,0 +1,165 @@
+//! Cria projetos e guarda os arquivos favoritos.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Empty,
+    Cpp,
+    Rust,
+}
+
+pub fn valid_name(name: &str) -> bool {
+    let name = name.trim();
+    !name.is_empty() && !name.contains('/') && !name.contains('\0') && name != "." && name != ".."
+}
+
+pub fn create(parent: &Path, name: &str, kind: Kind) -> io::Result<PathBuf> {
+    let name = name.trim();
+    if !valid_name(name) {
+        return Err(io::Error::other("Nome inválido"));
+    }
+    let dest = parent.join(name);
+    if dest.exists() {
+        return Err(io::Error::other("Já existe uma pasta com esse nome"));
+    }
+    match kind {
+        Kind::Empty => write_empty(&dest)?,
+        Kind::Cpp => copy_template("TemplateCpp", &dest)?,
+        Kind::Rust => copy_template("TemplateRust", &dest)?,
+    }
+    Ok(dest)
+}
+
+pub fn load_favorites(root: &Path) -> Vec<PathBuf> {
+    let file = root.join(".focuside/favoritos.txt");
+    let Ok(text) = fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| root.join(line))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// Guarda o arquivo aberto para reabrir o projeto nele.
+pub fn remember_file(root: &Path, file: &Path) {
+    let Ok(rel) = file.strip_prefix(root) else { return };
+    let dir = root.join(".focuside");
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let _ = fs::write(dir.join("ultimo.txt"), format!("{}\n", rel.display()));
+}
+
+pub fn last_file(root: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(root.join(".focuside/ultimo.txt")).ok()?;
+    let rel = text.lines().next()?.trim();
+    let path = root.join(rel);
+    inside(root, &path).then_some(path)
+}
+
+fn inside(root: &Path, path: &Path) -> bool {
+    path.is_file() && path.starts_with(root) && !has_parent(path)
+}
+
+fn has_parent(path: &Path) -> bool {
+    path.components().any(|part| matches!(part, std::path::Component::ParentDir))
+}
+
+pub fn save_favorites(root: &Path, favorites: &[PathBuf]) -> io::Result<()> {
+    let dir = root.join(".focuside");
+    fs::create_dir_all(&dir)?;
+    let lines = favorite_lines(root, favorites);
+    fs::write(dir.join("favoritos.txt"), lines)
+}
+
+fn favorite_lines(root: &Path, favorites: &[PathBuf]) -> String {
+    favorites
+        .iter()
+        .filter_map(|path| path.strip_prefix(root).ok())
+        .map(|rel| format!("{}\n", rel.display()))
+        .collect()
+}
+
+fn write_empty(dest: &Path) -> io::Result<()> {
+    let scripts = dest.join("scripts");
+    fs::create_dir_all(&scripts)?;
+    write_script(&scripts, "terminal.sh", include_str!("../templates/TemplateCpp/scripts/terminal.sh"))?;
+    write_script(&scripts, "instalar.sh", include_str!("../templates/TemplateCpp/scripts/instalar.sh"))?;
+    write_script(&scripts, "build.sh", "#!/usr/bin/env bash\necho \"Nada para compilar.\"\n")?;
+    write_script(&scripts, "run.sh", "#!/usr/bin/env bash\necho \"Nada para executar.\"\n")?;
+    fs::write(scripts.join("requirements.txt"), "# Pacotes do sistema. Um por linha.\n")
+}
+
+fn write_script(dir: &Path, name: &str, body: &str) -> io::Result<()> {
+    let path = dir.join(name);
+    fs::write(&path, body)?;
+    make_executable(&path);
+    Ok(())
+}
+
+fn copy_template(folder: &str, dest: &Path) -> io::Result<()> {
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("templates").join(folder);
+    if !src.is_dir() {
+        return Err(io::Error::other("Template não encontrado"));
+    }
+    copy_tree(&src, dest)
+}
+
+fn copy_tree(src: &Path, dest: &Path) -> io::Result<()> {
+    fs::create_dir_all(dest)?;
+    for entry in fs::read_dir(src)? {
+        copy_entry(&entry?, dest)?;
+    }
+    Ok(())
+}
+
+fn copy_entry(entry: &fs::DirEntry, dest: &Path) -> io::Result<()> {
+    let name = entry.file_name();
+    if name == "target" || name == "compilado" || name == ".git" {
+        return Ok(());
+    }
+    let to = dest.join(&name);
+    if entry.file_type()?.is_dir() {
+        return copy_tree(&entry.path(), &to);
+    }
+    fs::copy(entry.path(), &to)?;
+    if to.extension().is_some_and(|ext| ext == "sh") {
+        make_executable(&to);
+    }
+    Ok(())
+}
+
+fn make_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = fs::metadata(path) else { return };
+    let mut perms = meta.permissions();
+    perms.set_mode(perms.mode() | 0o111);
+    let _ = fs::set_permissions(path, perms);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejeita_nome_com_barra() {
+        assert!(!valid_name("a/b"));
+        assert!(valid_name("app"));
+    }
+
+    #[test]
+    fn cria_projeto_vazio() {
+        let dir = std::env::temp_dir().join(format!("focuside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let created = create(&dir, "vazio", Kind::Empty).unwrap();
+        assert!(created.join("scripts/build.sh").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
