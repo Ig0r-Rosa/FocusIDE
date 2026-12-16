@@ -78,7 +78,7 @@ fn bind_config(bar: &bar::Bar, ui: &Ui) {
 
 fn bind_recent(bar: &bar::Bar, ui: &Ui) {
     let ui = ui.clone();
-    bar.recent.connect_clicked(move |_| actions::show_recent(&ui));
+    bar.recent.connect_clicked(move |_| browser::toggle_recent(&ui));
 }
 
 fn bind_tools(bar: &bar::Bar, ui: &Ui) {

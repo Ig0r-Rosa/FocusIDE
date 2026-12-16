@@ -9,6 +9,7 @@ use gtk4::prelude::*;
 use gtk4::{Align, Button, FlowBox, Label, Orientation, Overlay, ScrolledWindow, Stack};
 
 const CATCHER: &str = "browser-catcher";
+const RECENT_CATCHER: &str = "recent-catcher";
 const CARD: &str = "center-card";
 
 use crate::actions;
@@ -35,11 +36,14 @@ pub fn layer(stack: &Stack, button: &Button, ui: &Ui) -> Overlay {
     overlay.set_child(Some(stack));
     let panel = panel_box();
     let recent_panel = recent_panel_box();
+    let recent_catcher = catcher_layer(&recent_panel);
     let catcher = catcher_layer(&panel);
     let card = center_box();
     remember_catcher(&panel, &catcher);
+    unsafe { recent_panel.set_data(RECENT_CATCHER, recent_catcher.clone()) };
     remember_card(&panel, &card);
     overlay.add_overlay(&catcher);
+    overlay.add_overlay(&recent_catcher);
     overlay.add_overlay(&panel);
     overlay.add_overlay(&recent_panel);
     crate::terminal::mount(&overlay, ui);
@@ -72,6 +76,10 @@ pub fn show_recent(ui: &Ui, paths: Vec<PathBuf>) {
         close(&project_panel);
     }
     let Some(panel) = ui.recent.borrow().clone() else { return };
+    if panel.is_visible() {
+        set_open(&panel, false);
+        return;
+    }
     let flow = FlowBox::new();
     flow.set_selection_mode(gtk4::SelectionMode::None);
     flow.set_min_children_per_line(3);
@@ -94,21 +102,31 @@ pub fn show_recent(ui: &Ui, paths: Vec<PathBuf>) {
         flow.insert(&recent_cell(&item, ui, &panel), -1);
     }
     flow.set_size_request(3 * TILE_W + 2 * GAP, 3 * TILE_H + 2 * GAP);
-    inset(&flow);
     set_body(&panel, &flow);
-    panel.set_visible(true);
+    set_open(&panel, true);
+}
+
+pub fn toggle_recent(ui: &Ui) {
+    let Some(panel) = ui.recent.borrow().clone() else { return };
+    if panel.is_visible() {
+        set_open(&panel, false);
+    } else {
+        show_recent(ui, project::recent_files());
+    }
 }
 
 fn recent_panel_box() -> gtk4::Box {
     let panel = gtk4::Box::new(Orientation::Vertical, 0);
     panel.add_css_class("browser");
+    panel.add_css_class("recent-panel");
     panel.set_halign(Align::Start);
     panel.set_valign(Align::Start);
     panel.set_visible(false);
     panel.set_margin_top(8);
     panel.set_margin_start(8);
     panel.set_margin_bottom(8);
-    panel.set_size_request(3 * TILE_W + 2 * GAP + 32, 3 * TILE_H + 2 * GAP + 32);
+    // The child fixes the 3x3 grid dimensions; CSS contributes only the
+    // popup's standard padding/border, not an inherited four-column width.
     panel
 }
 
@@ -116,7 +134,9 @@ fn recent_cell(item: &Item, ui: &Ui, panel: &gtk4::Box) -> Overlay {
     let overlay = Overlay::new();
     overlay.set_valign(Align::Start);
     overlay.set_vexpand(false);
-    overlay.set_child(Some(&tile_button(item, ui, panel)));
+    let tile = tile_button_with_context(item, ui, panel, false);
+    tile.set_size_request(TILE_W, TILE_H);
+    overlay.set_child(Some(&tile));
     overlay
 }
 
@@ -167,7 +187,11 @@ fn set_open(panel: &gtk4::Box, open: bool) {
 }
 
 fn catcher_of(panel: &gtk4::Box) -> Option<gtk4::Box> {
-    let ptr = unsafe { panel.data::<gtk4::Box>(CATCHER) }?;
+    let ptr = unsafe {
+        panel
+            .data::<gtk4::Box>(CATCHER)
+            .or_else(|| panel.data::<gtk4::Box>(RECENT_CATCHER))
+    }?;
     Some(unsafe { ptr.as_ref() }.clone())
 }
 
@@ -339,7 +363,9 @@ fn focus_later(entry: gtk4::Entry) {
 
 fn toggle(panel: &gtk4::Box, ui: &Ui) {
     if let Some(recent) = ui.recent.borrow().clone() {
-        recent.set_visible(false);
+        if recent.is_visible() {
+            set_open(&recent, false);
+        }
     }
     if ui.state.borrow().root.is_none() {
         close(panel);
@@ -397,38 +423,8 @@ fn header(ui: &Ui, popover: &gtk4::Box) -> gtk4::Box {
     row.append(&back_button(ui, popover));
     append_switch(&row, ui);
     row.append(&spacer());
-    append_file_actions(&row, ui, popover);
-    append_folder_actions(&row, ui, popover);
     append_create(&row, ui, popover);
     row
-}
-
-fn append_file_actions(row: &gtk4::Box, ui: &Ui, popover: &gtk4::Box) {
-    let has_file = ui.state.borrow().file.is_some();
-    if !has_file { return; }
-    let rename = tiny_button("Renomear", "Renomear o arquivo aberto");
-    let ui_r = ui.clone();
-    let pop_r = popover.clone();
-    rename.connect_clicked(move |_| open_rename(&ui_r, &pop_r));
-    let delete = tiny_button("Deletar", "Deletar o arquivo aberto");
-    let ui_d = ui.clone();
-    let pop_d = popover.clone();
-    delete.connect_clicked(move |_| open_delete_confirm(&ui_d, &pop_d));
-    row.append(&rename);
-    row.append(&delete);
-}
-
-fn append_folder_actions(row: &gtk4::Box, ui: &Ui, popover: &gtk4::Box) {
-    let inside = {
-        let state = ui.state.borrow();
-        !state.showing_favorites && state.folder.is_some() && state.folder != state.root
-    };
-    if !inside { return; }
-    let button = tiny_button("Deletar pasta", "Deletar a pasta atual e seu conteúdo");
-    let ui = ui.clone();
-    let popover = popover.clone();
-    button.connect_clicked(move |_| open_folder_delete_confirm(&ui, &popover));
-    row.append(&button);
 }
 
 fn append_switch(row: &gtk4::Box, ui: &Ui) {
@@ -442,8 +438,31 @@ fn append_create(row: &gtk4::Box, ui: &Ui, popover: &gtk4::Box) {
     if ui.state.borrow().showing_favorites {
         return;
     }
-    row.append(&tiny(ui, popover, "Arquivo", false));
-    row.append(&tiny(ui, popover, "Pasta", true));
+    let button = tiny_button("Novo", "Criar arquivo ou pasta");
+    let ui = ui.clone();
+    let popover = popover.clone();
+    button.connect_clicked(move |button| show_new_menu(button, &ui, &popover));
+    row.append(&button);
+}
+
+fn show_new_menu(anchor: &Button, ui: &Ui, panel: &gtk4::Box) {
+    let menu = gtk4::Popover::new();
+    let options = gtk4::Box::new(Orientation::Vertical, 4);
+    for (label, folder) in [("Arquivo", false), ("Pasta", true)] {
+        let option = tiny_button(label, label);
+        let ui = ui.clone();
+        let panel = panel.clone();
+        let menu_close = menu.clone();
+        option.connect_clicked(move |_| {
+            menu_close.popdown();
+            ask_create(&ui, &panel, folder);
+        });
+        options.append(&option);
+    }
+    menu.set_child(Some(&options));
+    menu.set_parent(anchor);
+    menu.connect_closed(|menu| menu.unparent());
+    menu.popup();
 }
 
 fn at_root(state: &State) -> bool {
@@ -482,15 +501,6 @@ fn close_project_button(ui: &Ui) -> Button {
     button
 }
 
-fn tiny(ui: &Ui, popover: &gtk4::Box, label: &str, folder: bool) -> Button {
-    let tip = if folder { "Nova pasta aqui" } else { "Novo arquivo vazio aqui" };
-    let button = tiny_button(label, tip);
-    let ui = ui.clone();
-    let popover = popover.clone();
-    button.connect_clicked(move |_| ask_create(&ui, &popover, folder));
-    button
-}
-
 fn tiny_button(label: &str, tip: &str) -> Button {
     let button = Button::builder().label(label).tooltip_text(tip).build();
     button.add_css_class("tiny");
@@ -515,175 +525,156 @@ fn go_up(ui: &Ui, popover: &gtk4::Box) {
     refresh(popover, ui);
 }
 
-fn open_rename(ui: &Ui, panel: &gtk4::Box) {
-    let Some(path) = ui.state.borrow().file.clone() else { return };
-    let Some(name) = path.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()) else { return };
-    let parent = path.parent().map(PathBuf::from).unwrap_or_default();
+fn open_rename_path(ui: &Ui, panel: &gtk4::Box, path: &std::path::Path, folder: bool) {
+    let Some(old_name) = path.file_name().and_then(|name| name.to_str()).map(str::to_owned) else { return };
     let entry = gtk4::Entry::new();
-    entry.set_text(&name);
+    entry.set_text(&old_name);
     entry.set_width_request(240);
     let error = error_label();
     let form = gtk4::Box::new(Orientation::Vertical, 8);
     form.set_halign(Align::Center);
-    form.append(&Label::new(Some("Renomear arquivo")));
+    form.append(&Label::new(Some(if folder { "Renomear pasta" } else { "Renomear arquivo" })));
     form.append(&entry);
     form.append(&error);
-    let row = gtk4::Box::new(Orientation::Horizontal, 8);
-    row.set_halign(Align::Center);
-    let back = tiny_button("Voltar", "Fecha a caixa");
-    let panel_b = panel.clone();
-    back.connect_clicked(move |_| hide_card(&panel_b));
-    let ok = tiny_button("Renomear", "Aplica o novo nome");
-    let ui_ok = ui.clone();
-    let panel_ok = panel.clone();
+    let actions = gtk4::Box::new(Orientation::Horizontal, 8);
+    actions.set_halign(Align::Center);
+    let back = tiny_button("Voltar", "Cancelar");
+    let p = panel.clone();
+    back.connect_clicked(move |_| hide_card(&p));
+    actions.append(&back);
+    let rename = tiny_button("Renomear", "Confirmar renomeação");
     let entry_ok = entry.clone();
     let error_ok = error.clone();
-    let parent_ok = parent.clone();
-    ok.connect_clicked(move |_| submit_rename(&entry_ok, &error_ok, &ui_ok, &panel_ok, &parent_ok, &name));
-    row.append(&back);
-    row.append(&ok);
-    form.append(&row);
+    let ui_ok = ui.clone();
+    let panel_ok = panel.clone();
+    let from = path.to_path_buf();
+    rename.connect_clicked(move |_| {
+        submit_rename_target(&entry_ok, &error_ok, &ui_ok, &panel_ok, &from, folder)
+    });
+    actions.append(&rename);
+    form.append(&actions);
     remember_error(&form, &error);
     show_card(panel, &form);
     focus_later(entry);
 }
 
-fn submit_rename(entry: &gtk4::Entry, error: &Label, ui: &Ui, panel: &gtk4::Box, parent: &std::path::Path, old_name: &str) {
-    let new_name = entry.text().trim().to_string();
-    if new_name.is_empty() || !project::valid_name(&new_name) {
+fn submit_rename_target(
+    entry: &gtk4::Entry,
+    error: &Label,
+    ui: &Ui,
+    panel: &gtk4::Box,
+    from: &std::path::Path,
+    folder: bool,
+) {
+    let name = entry.text().trim().to_string();
+    if !project::valid_name(&name) {
         set_error(error, "Nome inválido");
         return;
     }
-    if new_name == old_name {
-        hide_card(panel);
-        return;
-    }
-    let from = parent.join(old_name);
-    let to = parent.join(&new_name);
+    let Some(parent) = from.parent() else { return };
+    let to = parent.join(&name);
     if to.exists() {
         set_error(error, "Já existe");
         return;
     }
-    // salva antes de renomear para não perder edições
-    crate::actions::save(ui);
-    if let Err(err) = fs::rename(&from, &to) {
+    if !folder && ui.state.borrow().file.as_deref() == Some(from) {
+        actions::save(ui);
+    }
+    if let Err(err) = fs::rename(from, &to) {
         set_error(error, &err.to_string());
         return;
     }
+    let root = ui.state.borrow().root.clone();
     {
         let mut state = ui.state.borrow_mut();
-        state.file = Some(to.clone());
-        if let Some(i) = state.favorites.iter().position(|p| p == &from) {
-            state.favorites[i] = to.clone();
+        for favorite in &mut state.favorites {
+            if favorite == from || favorite.starts_with(from) {
+                if let Ok(rel) = favorite.strip_prefix(from) {
+                    *favorite = to.join(rel);
+                }
+            }
         }
-        if let Some(root) = state.root.clone() {
-            let _ = project::save_favorites(&root, &state.favorites);
+        if let Some(file) = state.file.clone() {
+            if file == from || file.starts_with(from) {
+                if let Ok(rel) = file.strip_prefix(from) {
+                    let new_file = to.join(rel);
+                    state.file = Some(new_file.clone());
+                    if !folder {
+                        let _ = ui.editor.load(&new_file);
+                    }
+                }
+            }
         }
-    }
-    let _ = ui.editor.load(&to);
-    hide_card(panel);
-    crate::actions::open_file(ui, &to);
-    refresh(panel, ui);
-}
-
-fn open_delete_confirm(ui: &Ui, panel: &gtk4::Box) {
-    let column = gtk4::Box::new(Orientation::Vertical, 8);
-    column.set_halign(Align::Center);
-    let label = Label::new(Some("Deletar arquivo? (sim/não)"));
-    label.set_halign(Align::Center);
-    column.append(&label);
-    let row = gtk4::Box::new(Orientation::Horizontal, 8);
-    row.set_halign(Align::Center);
-    let no = tiny_button("Não", "Cancela");
-    let panel_no = panel.clone();
-    no.connect_clicked(move |_| hide_card(&panel_no));
-    let yes = tiny_button("Sim", "Deleta o arquivo");
-    let ui_yes = ui.clone();
-    let panel_yes = panel.clone();
-    yes.connect_clicked(move |_| delete_current(&ui_yes, &panel_yes));
-    row.append(&no);
-    row.append(&yes);
-    column.append(&row);
-    show_card(panel, &column);
-}
-
-fn delete_current(ui: &Ui, panel: &gtk4::Box) {
-    let Some(path) = ui.state.borrow().file.clone() else { hide_card(panel); return };
-    if let Err(err) = fs::remove_file(&path) {
-        crate::actions::show_message(ui, &format!("Não deletou: {err}"));
-        return;
-    }
-    {
-        let mut state = ui.state.borrow_mut();
-        state.file = None;
-        state.favorites.retain(|p| p != &path);
-        if let Some(root) = state.root.clone() {
-            let _ = project::save_favorites(&root, &state.favorites);
+        if state.folder.as_deref() == Some(from) || state.folder.as_deref().is_some_and(|p| p.starts_with(from)) {
+            if let Some(current) = state.folder.clone() {
+                if let Ok(rel) = current.strip_prefix(from) {
+                    state.folder = Some(to.join(rel));
+                }
+            }
+        }
+        if let Some(root) = root.as_ref() {
+            let _ = project::save_favorites(root, &state.favorites);
         }
     }
-    if let Some(root) = ui.state.borrow().root.clone() {
-        project::forget_file(&root);
-    }
-    ui.stack.set_visible_child_name("blank");
-    if let Some(root) = ui.state.borrow().root.clone() {
-        crate::bar::set_title(&ui.title, &root.file_name().and_then(|n| n.to_str()).unwrap_or("projeto").to_string());
+    if !folder && ui.state.borrow().file.as_deref() == Some(to.as_path()) {
+        project::remember_file(root.as_deref().unwrap_or(parent), &to);
+        actions::open_file(ui, &to);
     }
     hide_card(panel);
     refresh(panel, ui);
 }
 
-fn open_folder_delete_confirm(ui: &Ui, panel: &gtk4::Box) {
+fn open_delete_path_confirm(ui: &Ui, panel: &gtk4::Box, path: &std::path::Path, folder: bool) {
+    let name = if folder { "pasta" } else { "arquivo" };
     let column = gtk4::Box::new(Orientation::Vertical, 8);
     column.set_halign(Align::Center);
-    let label = Label::new(Some("Deletar pasta? (sim/não)"));
-    label.set_halign(Align::Center);
-    column.append(&label);
+    column.append(&Label::new(Some(&format!("Deletar {name}? (sim/não)"))));
     let row = gtk4::Box::new(Orientation::Horizontal, 8);
     row.set_halign(Align::Center);
-    let no = tiny_button("Não", "Cancela");
-    let panel_no = panel.clone();
-    no.connect_clicked(move |_| hide_card(&panel_no));
-    let yes = tiny_button("Sim", "Deleta a pasta e seu conteúdo");
+    let no = tiny_button("Não", "Cancelar");
+    let p = panel.clone();
+    no.connect_clicked(move |_| hide_card(&p));
+    row.append(&no);
+    let yes = tiny_button("Sim", "Confirmar exclusão");
     let ui_yes = ui.clone();
     let panel_yes = panel.clone();
-    yes.connect_clicked(move |_| delete_current_folder(&ui_yes, &panel_yes));
-    row.append(&no);
+    let path_yes = path.to_path_buf();
+    yes.connect_clicked(move |_| delete_target(&ui_yes, &panel_yes, &path_yes, folder));
     row.append(&yes);
     column.append(&row);
     show_card(panel, &column);
 }
 
-fn delete_current_folder(ui: &Ui, panel: &gtk4::Box) {
-    let (folder, root, file) = {
-        let state = ui.state.borrow();
-        (state.folder.clone(), state.root.clone(), state.file.clone())
-    };
-    let Some(folder) = folder else { hide_card(panel); return };
+fn delete_target(ui: &Ui, panel: &gtk4::Box, path: &std::path::Path, folder: bool) {
+    let root = ui.state.borrow().root.clone();
     let Some(root) = root else { hide_card(panel); return };
-    if folder == root || !folder.starts_with(&root) {
+    if path == root || !path.starts_with(&root) {
         hide_card(panel);
         return;
     }
-    if let Err(err) = fs::remove_dir_all(&folder) {
-        crate::actions::show_message(ui, &format!("Não deletou: {err}"));
+    let result = if folder { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+    if let Err(err) = result {
+        actions::show_message(ui, &format!("Não deletou: {err}"));
         return;
     }
-    let file_inside = file.as_deref().is_some_and(|path| path.starts_with(&folder));
+    let clears_file = ui.state.borrow().file.as_deref().is_some_and(|file| file == path || file.starts_with(path));
     {
         let mut state = ui.state.borrow_mut();
-        state.folder = folder.parent().filter(|parent| parent.starts_with(&root)).map(PathBuf::from).or(Some(root.clone()));
-        state.showing_favorites = false;
-        state.favorites.retain(|path| !path.starts_with(&folder));
-        if file_inside {
+        state.favorites.retain(|favorite| favorite != path && !favorite.starts_with(path));
+        if state.folder.as_deref().is_some_and(|current| current == path || current.starts_with(path)) {
+            state.folder = path.parent().map(PathBuf::from).or(Some(root.clone()));
+        }
+        if clears_file {
             state.file = None;
             state.file_mtime = None;
         }
+        state.showing_favorites = false;
         let _ = project::save_favorites(&root, &state.favorites);
     }
-    if file_inside {
+    if clears_file {
         project::forget_file(&root);
         ui.stack.set_visible_child_name("blank");
-        crate::bar::set_title(&ui.title, &root.file_name().and_then(|n| n.to_str()).unwrap_or("projeto").to_string());
+        crate::bar::set_title(&ui.title, &root.file_name().and_then(|name| name.to_str()).unwrap_or("projeto").to_string());
     }
     hide_card(panel);
     refresh(panel, ui);
@@ -880,6 +871,10 @@ fn cell_inner(item: &Item, ui: &Ui, popover: &gtk4::Box, show_favorite: bool) ->
 }
 
 fn tile_button(item: &Item, ui: &Ui, popover: &gtk4::Box) -> Button {
+    tile_button_with_context(item, ui, popover, true)
+}
+
+fn tile_button_with_context(item: &Item, ui: &Ui, popover: &gtk4::Box, context_menu: bool) -> Button {
     let button = Button::builder()
         .tooltip_text(&item.path.display().to_string())
         .child(&tile_face(item))
@@ -890,10 +885,55 @@ fn tile_button(item: &Item, ui: &Ui, popover: &gtk4::Box) -> Button {
     let path = item.path.clone();
     let folder = item.folder;
     let favorites_dir = item.favorites_dir;
-    let ui = ui.clone();
-    let popover = popover.clone();
-    button.connect_clicked(move |_| activate(&ui, &popover, &path, folder, favorites_dir));
+    let ui_activate = ui.clone();
+    let popover_activate = popover.clone();
+    button.connect_clicked(move |_| activate(&ui_activate, &popover_activate, &path, folder, favorites_dir));
+    if context_menu && !favorites_dir {
+        let right_click = gtk4::GestureClick::new();
+        right_click.set_button(gtk4::gdk::BUTTON_SECONDARY);
+        let anchor = button.clone();
+        let item_path = item.path.clone();
+        let item_is_folder = item.folder;
+        let ui = ui.clone();
+        let popover = popover.clone();
+        right_click.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk4::EventSequenceState::Claimed);
+            show_context_menu(&anchor, &ui, &popover, &item_path, item_is_folder);
+        });
+        button.add_controller(right_click);
+    }
     button
+}
+
+fn show_context_menu(anchor: &Button, ui: &Ui, panel: &gtk4::Box, path: &std::path::Path, folder: bool) {
+    let menu = gtk4::Popover::new();
+    let options = gtk4::Box::new(Orientation::Vertical, 4);
+    let rename = tiny_button("Renomear", "Renomear");
+    let ui_rename = ui.clone();
+    let panel_rename = panel.clone();
+    let path_rename = path.to_path_buf();
+    let menu_rename = menu.clone();
+    rename.connect_clicked(move |_| {
+        menu_rename.popdown();
+        open_rename_path(&ui_rename, &panel_rename, &path_rename, folder);
+    });
+    options.append(&rename);
+
+    let delete = tiny_button("Deletar", "Deletar");
+    let ui_delete = ui.clone();
+    let panel_delete = panel.clone();
+    let path_delete = path.to_path_buf();
+    let menu_delete = menu.clone();
+    delete.connect_clicked(move |_| {
+        menu_delete.popdown();
+        open_delete_path_confirm(&ui_delete, &panel_delete, &path_delete, folder);
+    });
+    options.append(&delete);
+
+    menu.set_child(Some(&options));
+    menu.set_parent(anchor);
+    menu.connect_closed(|menu| menu.unparent());
+    menu.popup();
 }
 
 fn tile_face(item: &Item) -> gtk4::Box {

@@ -125,10 +125,6 @@ pub fn open_file(ui: &Ui, path: &std::path::Path) -> bool {
     true
 }
 
-pub fn show_recent(ui: &Ui) {
-    crate::browser::show_recent(ui, project::recent_files());
-}
-
 /// Título: nome do projeto - nome do arquivo, sem o caminho da pasta.
 fn show_file_title(ui: &Ui, path: &std::path::Path) {
     let title = format!("{} - {}", project_label(ui), folder_name(path));
@@ -159,7 +155,16 @@ pub fn execute(ui: &Ui) {
 /// Ctrl+clique abre o script. O clique normal do Executar continua rodando.
 pub fn open_script(ui: &Ui, name: &str) {
     let Some(root) = need_root(ui) else { return };
-    open_path(ui, &root.join("scripts").join(name));
+    let path = root.join("scripts").join(name);
+    if !path.exists() {
+        if let Some(parent) = path.parent() {
+            if let Err(err) = std::fs::create_dir_all(parent).and_then(|_| std::fs::write(&path, "")) {
+                show_message(ui, &format!("Não criou o script: {err}"));
+                return;
+            }
+        }
+    }
+    open_path(ui, &path);
 }
 
 pub fn show_scripts(menu: &gtk4::MenuButton, ui: &Ui) {

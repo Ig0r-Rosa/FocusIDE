@@ -119,6 +119,10 @@ button.star {
   min-width: 432px;
 }
 
+.browser.recent-panel {
+  min-width: 0;
+}
+
 flowbox.file-grid > flowboxchild {
   padding: 0;
   margin: 0;
