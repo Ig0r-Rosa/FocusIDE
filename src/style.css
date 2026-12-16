@@ -137,6 +137,17 @@ button.file-tile:hover {
   border-color: rgba(255, 255, 255, 0.08);
 }
 
+button.file-tile.checkpoint-changed {
+  background: rgba(249, 226, 175, 0.05);
+  background-image: none;
+}
+
+button.file-tile.checkpoint-changed:hover {
+  background: rgba(249, 226, 175, 0.08);
+  background-image: none;
+  border-color: rgba(249, 226, 175, 0.18);
+}
+
 .file-icon {
   font-size: 28px;
 }

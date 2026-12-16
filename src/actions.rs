@@ -80,6 +80,7 @@ fn show_new(host: &gtk4::Box, ui: &Ui) {
 pub fn use_project(ui: &Ui, root: PathBuf) {
     project::remember_project(&root);
     project::ensure_scripts(&root);
+    let _ = project::ensure_checkpoint(&root);
     let favorites = project::load_favorites(&root);
     let last = project::last_file(&root);
     remember_root(ui, &root, favorites);
@@ -114,10 +115,34 @@ pub fn open_file(ui: &Ui, path: &std::path::Path) -> bool {
     if let Some(root) = root {
         project::remember_file(&root, path);
         project::remember_recent(&root, path);
+        let checkpoint = project::has_checkpoint(&root)
+            .then(|| (path.to_path_buf(), project::checkpoint_file(&root, path)));
+        ui.editor.set_checkpoint(checkpoint);
+    } else {
+        ui.editor.set_checkpoint(None);
     }
     ui.stack.set_visible_child_name("editor");
     show_file_title(ui, path);
     true
+}
+
+pub fn create_checkpoint(ui: &Ui) {
+    let Some(path) = ui.state.borrow().file.clone() else {
+        show_message(ui, "Abra um arquivo antes de criar um checkpoint.");
+        return;
+    };
+    let Some(root) = ui.state.borrow().root.clone() else {
+        show_message(ui, "Abra um projeto antes de criar um checkpoint.");
+        return;
+    };
+    save(ui);
+    match project::save_checkpoint(&root) {
+        Ok(()) => {
+            let baseline = project::checkpoint_file(&root, &path);
+            ui.editor.set_checkpoint(Some((path, baseline)));
+        }
+        Err(err) => show_message(ui, &format!("Não criou o checkpoint: {err}")),
+    }
 }
 
 pub fn organize_code(ui: &Ui) {

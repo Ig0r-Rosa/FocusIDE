@@ -31,9 +31,9 @@ impl Default for Look {
             base_color: "#181825".into(),
             font_family: "Monospace".into(),
             hierarchy: true,
-            base_font: 16,
-            font_step: 1,
-            min_font: 11,
+            base_font: 22,
+            font_step: 2,
+            min_font: 12,
         }
     }
 }
@@ -134,14 +134,34 @@ fn spacing_form(ui: &Ui) -> gtk4::Box {
 }
 
 fn terminal_preset_button(ui: &Ui) -> Button {
-    let button = Button::with_label("Calibrar para terminal (5 / 35)");
+    let look = ui.editor.look();
+    let terminal_layout = look.left == 5 && look.right == 35;
+    let label = if terminal_layout {
+        "Voltar para o padrão"
+    } else {
+        "Calibrar para terminal"
+    };
+    let button = Button::with_label(label);
     button.add_css_class("choice");
-    button.set_tooltip_text(Some("Margem esquerda 5 e direita 35 para caber o terminal ao lado"));
+    button.set_tooltip_text(Some(if terminal_layout {
+        "Restaurar margens esquerda e direita para 10 / 10"
+    } else {
+        "Ajustar margens para 5 / 35 e deixar espaço para o terminal"
+    }));
     let ui = ui.clone();
     button.connect_clicked(move |_| {
+        let terminal_layout = {
+            let look = ui.editor.look();
+            look.left == 5 && look.right == 35
+        };
         update(&ui, |look| {
-            look.left = 5;
-            look.right = 35;
+            if terminal_layout {
+                look.left = 10;
+                look.right = 10;
+            } else {
+                look.left = 5;
+                look.right = 35;
+            }
         });
         let ui = ui.clone();
         gtk4::glib::idle_add_local_once(move || show_page(&ui, Page::Spacing));

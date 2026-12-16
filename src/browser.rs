@@ -23,6 +23,7 @@ struct Item {
     folder: bool,
     favorite: bool,
     favorites_dir: bool,
+    changed: bool,
 }
 
 const TILE_W: i32 = 98;
@@ -98,6 +99,7 @@ pub fn show_recent(ui: &Ui, paths: Vec<PathBuf>) {
             folder: false,
             favorite: false,
             favorites_dir: false,
+            changed: false,
         };
         flow.insert(&recent_cell(&item, ui, &panel), -1);
     }
@@ -621,7 +623,7 @@ fn open_delete_path_confirm(ui: &Ui, panel: &gtk4::Box, path: &std::path::Path, 
     let name = if folder { "pasta" } else { "arquivo" };
     let column = gtk4::Box::new(Orientation::Vertical, 8);
     column.set_halign(Align::Center);
-    column.append(&Label::new(Some(&format!("Deletar {name}? (sim/não)"))));
+    column.append(&Label::new(Some(&format!("Deletar {name}?"))));
     let row = gtk4::Box::new(Orientation::Horizontal, 8);
     row.set_halign(Align::Center);
     let no = tiny_button("Não", "Cancelar");
@@ -863,7 +865,9 @@ fn cell(item: &Item, ui: &Ui, popover: &gtk4::Box) -> Overlay {
     let overlay = Overlay::new();
     overlay.set_valign(Align::Start);
     overlay.set_vexpand(false);
-    overlay.set_child(Some(&tile_button(item, ui, popover)));
+    let tile = tile_button(item, ui, popover);
+    tile.set_size_request(TILE_W, TILE_H);
+    overlay.set_child(Some(&tile));
     overlay
 }
 
@@ -877,6 +881,9 @@ fn tile_button_with_context(item: &Item, ui: &Ui, popover: &gtk4::Box, context_m
         .child(&tile_face(item))
         .build();
     button.add_css_class("file-tile");
+    if item.changed {
+        button.add_css_class("checkpoint-changed");
+    }
     button.set_valign(Align::Start);
     button.set_vexpand(false);
     let path = item.path.clone();
@@ -960,6 +967,7 @@ fn show_context_menu(
 fn tile_face(item: &Item) -> gtk4::Box {
     let face = gtk4::Box::new(Orientation::Vertical, 4);
     face.set_halign(Align::Center);
+    face.set_margin_top(5);
     face.append(&icon_label(glyph(item)));
     face.append(&name_label(&item.name));
     face
@@ -1042,12 +1050,24 @@ fn refresh(popover: &gtk4::Box, ui: &Ui) {
 }
 
 fn items(state: &State) -> Vec<Item> {
-    if state.showing_favorites {
-        return favorite_items(state);
-    }
-    let mut listed = real_items(state);
-    if state.folder.is_some() && state.folder == state.root {
-        listed.insert(0, favorites_dir());
+    let mut listed = if state.showing_favorites {
+        favorite_items(state)
+    } else {
+        let mut listed = real_items(state);
+        if state.folder.is_some() && state.folder == state.root {
+            listed.insert(0, favorites_dir());
+        }
+        listed
+    };
+    let changed = state.root.as_deref().map(project::checkpoint_changed_paths).unwrap_or_default();
+    for item in &mut listed {
+        item.changed = if item.favorites_dir {
+            false
+        } else if item.folder {
+            changed.iter().any(|path| path.starts_with(&item.path))
+        } else {
+            changed.contains(&item.path)
+        };
     }
     listed
 }
@@ -1059,6 +1079,7 @@ fn favorites_dir() -> Item {
         folder: true,
         favorite: true,
         favorites_dir: true,
+        changed: false,
     }
 }
 
@@ -1089,6 +1110,7 @@ fn favorite_item(path: &std::path::Path) -> Option<Item> {
         folder: false,
         favorite: true,
         favorites_dir: false,
+        changed: false,
     })
 }
 
@@ -1113,5 +1135,5 @@ fn entry_item(entry: fs::DirEntry, seen: &HashSet<PathBuf>) -> Option<Item> {
         return None;
     }
     let folder = entry.file_type().ok()?.is_dir();
-    Some(Item { folder, path, name, favorite: false, favorites_dir: false })
+    Some(Item { folder, path, name, favorite: false, favorites_dir: false, changed: false })
 }

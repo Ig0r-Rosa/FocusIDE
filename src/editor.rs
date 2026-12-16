@@ -1,6 +1,7 @@
 //! Editor de texto, margem lateral e espaço no topo.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -20,6 +21,10 @@ pub struct Editor {
     edges: Rc<Edges>,
     hier: Rc<RefCell<Hier>>,
     font_css: Rc<CssProvider>,
+    current_file: Rc<RefCell<Option<std::path::PathBuf>>>,
+    checkpoint: Rc<RefCell<Option<(std::path::PathBuf, Option<String>)>>>,
+    checkpoint_changes: Rc<RefCell<HashMap<i32, crate::checkpoint::Change>>>,
+    checkpoint_tag: gtk4::TextTag,
 }
 
 struct Edges {
@@ -41,6 +46,10 @@ pub fn build() -> Editor {
     column.set_vexpand(true);
     let look = config::load();
     let (row, buffer, view, edges) = source_area(look.clone());
+    let checkpoint_tag = gtk4::TextTag::new(Some("focuside-checkpoint-change"));
+    checkpoint_tag.set_background_rgba(Some(&gtk4::gdk::RGBA::new(0.98, 0.90, 0.66, 0.05)));
+    checkpoint_tag.set_background_full_height(true);
+    buffer.tag_table().add(&checkpoint_tag);
     let font_css = Rc::new(CssProvider::new());
     attach_font_css(&view, &font_css);
     let hier = Rc::new(RefCell::new(Hier {
@@ -50,11 +59,24 @@ pub fn build() -> Editor {
         min: look.min_font,
         applying: Cell::new(false),
     }));
-    let editor = Editor { widget: column.clone(), view, buffer, edges, hier, font_css };
+    let editor = Editor {
+        widget: column.clone(),
+        view,
+        buffer,
+        edges,
+        hier,
+        font_css,
+        current_file: Rc::new(RefCell::new(None)),
+        checkpoint: Rc::new(RefCell::new(None)),
+        checkpoint_changes: Rc::new(RefCell::new(HashMap::new())),
+        checkpoint_tag,
+    };
     column.append(&row);
     column.append(&cursor_bar(&editor.buffer));
     apply_look_editor(&editor, &look);
     watch_hierarchy(&editor);
+    watch_checkpoint(&editor);
+    watch_checkpoint_tooltip(&editor);
     editor
 }
 
@@ -84,10 +106,12 @@ impl Editor {
     }
 
     fn load_text(&self, path: &Path, text: &str) {
+        *self.current_file.borrow_mut() = Some(path.to_path_buf());
         self.buffer.set_text(text);
         let lang = LanguageManager::default().guess_language(Some(path), None);
         self.buffer.set_language(lang.as_ref());
         self.buffer.set_modified(false);
+        self.refresh_checkpoint_marks();
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
@@ -119,6 +143,68 @@ impl Editor {
         self.buffer.place_cursor(&iter);
         self.view.scroll_to_iter(&mut iter, 0.1, false, 0.0, 0.0);
         true
+    }
+
+    pub fn text(&self) -> String {
+        let start = self.buffer.start_iter();
+        let end = self.buffer.end_iter();
+        self.buffer.text(&start, &end, true).to_string()
+    }
+
+    pub fn set_checkpoint(&self, checkpoint: Option<(std::path::PathBuf, Option<String>)>) {
+        *self.checkpoint.borrow_mut() = checkpoint;
+        self.refresh_checkpoint_marks();
+    }
+
+    fn refresh_checkpoint_marks(&self) {
+        let start = self.buffer.start_iter();
+        let end = self.buffer.end_iter();
+        self.buffer.remove_tag(&self.checkpoint_tag, &start, &end);
+
+        let (Some(file), Some((baseline_file, baseline))) =
+            (self.current_file.borrow().clone(), self.checkpoint.borrow().clone())
+        else {
+            self.checkpoint_changes.borrow_mut().clear();
+            return;
+        };
+        if file != baseline_file {
+            self.checkpoint_changes.borrow_mut().clear();
+            return;
+        }
+        let changed = crate::checkpoint::changes(baseline.as_deref().unwrap_or(""), &self.text());
+        let mut map = HashMap::new();
+        for change in changed {
+            let line_number = change.line.min(self.buffer.line_count().saturating_sub(1) as usize);
+            let line_start = self.buffer.iter_at_line(line_number as i32).unwrap_or_else(|| self.buffer.start_iter());
+            let mut line_end = line_start;
+            line_end.forward_to_line_end();
+            let mut text_start = line_start;
+            while text_start.offset() < line_end.offset()
+                && text_start.char().is_whitespace()
+            {
+                text_start.forward_char();
+            }
+            if text_start.offset() < line_end.offset() {
+                self.buffer.apply_tag(&self.checkpoint_tag, &text_start, &line_end);
+            }
+            map.entry(line_number as i32)
+                .and_modify(|existing: &mut crate::checkpoint::Change| {
+                    if !change.removed.is_empty() {
+                        if !existing.removed.is_empty() {
+                            existing.removed.push('\n');
+                        }
+                        existing.removed.push_str(&change.removed);
+                    }
+                    if !change.added.is_empty() {
+                        if !existing.added.is_empty() {
+                            existing.added.push('\n');
+                        }
+                        existing.added.push_str(&change.added);
+                    }
+                })
+                .or_insert(change);
+        }
+        *self.checkpoint_changes.borrow_mut() = map;
     }
 
     pub fn look(&self) -> Look {
@@ -334,6 +420,29 @@ fn watch_hierarchy(editor: &Editor) {
     let editor_clone = editor.clone();
     editor.buffer.connect_changed(move |_| {
         apply_hierarchy(&editor_clone);
+    });
+}
+
+fn watch_checkpoint(editor: &Editor) {
+    let editor_clone = editor.clone();
+    editor.buffer.connect_changed(move |_| editor_clone.refresh_checkpoint_marks());
+}
+
+fn watch_checkpoint_tooltip(editor: &Editor) {
+    editor.view.set_has_tooltip(true);
+    let changes = editor.checkpoint_changes.clone();
+    editor.view.connect_query_tooltip(move |view, x, y, _, tooltip| {
+        let (bx, by) = view.window_to_buffer_coords(gtk4::TextWindowType::Widget, x, y);
+        let Some(iter) = view.iter_at_location(bx, by) else { return false };
+        let Some(change) = changes.borrow().get(&iter.line()).cloned() else { return false };
+        let removed = if change.removed.is_empty() { "∅".to_string() } else { change.removed };
+        let added = if change.added.is_empty() { "∅".to_string() } else { change.added };
+        let removed = gtk4::glib::markup_escape_text(&removed);
+        let added = gtk4::glib::markup_escape_text(&added);
+        tooltip.set_markup(Some(&format!(
+            "<span foreground=\"#f38ba8\">− {removed}</span>\n<span foreground=\"#a6e3a1\">+ {added}</span>"
+        )));
+        true
     });
 }
 

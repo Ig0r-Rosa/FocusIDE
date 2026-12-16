@@ -19,6 +19,7 @@ pub struct Bar {
     pub organize: Button,
     pub config: Button,
     pub scripts: MenuButton,
+    pub checkpoint: Button,
     pub terminal: Button,
     pub compile: Button,
     pub run: Button,
@@ -31,16 +32,17 @@ pub fn build() -> Bar {
     let organize = icon_button(icons::organize(), "Organizar código");
     let config = icon_button(icons::settings(), "Config");
     let scripts = scripts_menu();
+    let checkpoint = checkpoint_button();
     let terminal = icon_button(icons::terminal(), "Terminal");
     let compile = icon_button(icons::compile(), "Compilar");
     let run = icon_button(icons::run(), "Executar");
     let title = project_name();
-    let row = button_row(&recent, &project, &organize, &config, &scripts, &terminal, &compile, &run);
+    let row = button_row(&recent, &project, &organize, &config, &scripts, &checkpoint, &terminal, &compile, &run);
     let overlay = Overlay::builder().child(&row).build();
     overlay.add_overlay(&title);
     set_title(&title, "FocusIDE");
     watch_width(&overlay, &title);
-    Bar { widget: overlay, recent, project, organize, config, scripts, terminal, compile, run, title }
+    Bar { widget: overlay, recent, project, organize, config, scripts, checkpoint, terminal, compile, run, title }
 }
 
 /// Grava o nome inteiro e mostra a versão que cabe no centro da janela.
@@ -55,6 +57,7 @@ fn button_row(
     organize: &Button,
     config: &Button,
     scripts: &MenuButton,
+    checkpoint: &Button,
     terminal: &Button,
     compile: &Button,
     run: &Button,
@@ -65,7 +68,7 @@ fn button_row(
         .build();
     bar.append(&side(&left_buttons(recent, project, organize, config)));
     bar.append(&gap());
-    bar.append(&side(&right_buttons(scripts, terminal, compile, run)));
+    bar.append(&side(&right_buttons(scripts, checkpoint, terminal, compile, run)));
     bar
 }
 
@@ -94,13 +97,14 @@ fn left_buttons(recent: &Button, project: &Button, organize: &Button, config: &B
 
 fn right_buttons(
     scripts: &MenuButton,
+    checkpoint: &Button,
     terminal: &Button,
     compile: &Button,
     run: &Button,
 ) -> Vec<gtk4::Widget> {
     vec![
         scripts.clone().into(),
-        checkpoint_button().into(),
+        checkpoint.clone().into(),
         terminal.clone().into(),
         compile.clone().into(),
         run.clone().into(),
@@ -182,7 +186,7 @@ fn cut_to(full: &str, layout: &gtk4::pango::Layout, max: i32) -> String {
 }
 
 fn checkpoint_button() -> Button {
-    let button = icon_button(icons::checkpoint(), "Checkpoint");
+    let button = icon_button(icons::checkpoint(), "Criar ou atualizar checkpoint do arquivo");
     button.set_margin_start(8);
     button
 }

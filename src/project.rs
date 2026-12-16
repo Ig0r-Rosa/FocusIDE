@@ -1,5 +1,6 @@
 //! Cria projetos e guarda os arquivos favoritos.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -120,6 +121,141 @@ pub fn recent_files(root: &Path) -> Vec<PathBuf> {
         .filter(|path| inside(root, path))
         .take(RECENT_LIMIT)
         .collect()
+}
+
+pub fn save_checkpoint(root: &Path) -> io::Result<()> {
+    let dir = root.join(".focuside");
+    fs::create_dir_all(&dir)?;
+    let staging = dir.join("checkpoint-new");
+    let snapshot = dir.join("checkpoint");
+    let backup = dir.join("checkpoint-old");
+    if staging.exists() {
+        fs::remove_dir_all(&staging)?;
+    }
+    fs::create_dir_all(&staging)?;
+    copy_checkpoint_tree(root, &staging)?;
+    if backup.exists() {
+        fs::remove_dir_all(&backup)?;
+    }
+    if snapshot.exists() {
+        fs::rename(&snapshot, &backup)?;
+    }
+    if let Err(err) = fs::rename(&staging, &snapshot) {
+        if backup.exists() {
+            let _ = fs::rename(&backup, &snapshot);
+        }
+        return Err(err);
+    }
+    if backup.exists() {
+        fs::remove_dir_all(backup)?;
+    }
+    Ok(())
+}
+
+fn copy_checkpoint_tree(source: &Path, destination: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if checkpoint_excluded(&name) {
+            continue;
+        }
+        let file_type = entry.file_type()?;
+        let output = destination.join(name);
+        if file_type.is_dir() {
+            fs::create_dir_all(&output)?;
+            copy_checkpoint_tree(&entry.path(), &output)?;
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), output)?;
+        }
+    }
+    Ok(())
+}
+
+fn checkpoint_excluded(name: &std::ffi::OsStr) -> bool {
+    matches!(name.to_str(), Some(".focuside" | ".git" | "target"))
+}
+
+pub fn has_checkpoint(root: &Path) -> bool {
+    root.join(".focuside/checkpoint").is_dir()
+}
+
+pub fn ensure_checkpoint(root: &Path) -> io::Result<()> {
+    if !has_checkpoint(root) {
+        save_checkpoint(root)?;
+    }
+    Ok(())
+}
+
+pub fn checkpoint_file(root: &Path, file: &Path) -> Option<String> {
+    let relative = file.strip_prefix(root).ok()?;
+    if has_parent(relative) {
+        return None;
+    }
+    fs::read_to_string(root.join(".focuside/checkpoint").join(relative)).ok()
+}
+
+/// Arquivos diferentes do checkpoint: alterados, novos ou removidos.
+pub fn checkpoint_changed_paths(root: &Path) -> HashSet<PathBuf> {
+    let snapshot = root.join(".focuside/checkpoint");
+    if !snapshot.is_dir() {
+        return HashSet::new();
+    }
+    let mut changed = HashSet::new();
+    compare_checkpoint_tree(root, root, &snapshot, &mut changed);
+    collect_removed_checkpoint_files(root, &snapshot, &snapshot, &mut changed);
+    changed
+}
+
+fn compare_checkpoint_tree(
+    root: &Path,
+    current: &Path,
+    snapshot: &Path,
+    changed: &mut HashSet<PathBuf>,
+) {
+    let Ok(entries) = fs::read_dir(current) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if checkpoint_excluded(&name) {
+            continue;
+        }
+        let path = entry.path();
+        let baseline = snapshot.join(&name);
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            compare_checkpoint_tree(root, &path, &baseline, changed);
+        } else if kind.is_file() {
+            let equal = fs::read(&path)
+                .ok()
+                .zip(fs::read(&baseline).ok())
+                .is_some_and(|(a, b)| a == b);
+            if !equal {
+                changed.insert(path.strip_prefix(root).map(|p| root.join(p)).unwrap_or(path));
+            }
+        }
+    }
+}
+
+fn collect_removed_checkpoint_files(
+    root: &Path,
+    snapshot_root: &Path,
+    current_snapshot: &Path,
+    changed: &mut HashSet<PathBuf>,
+) {
+    let Ok(entries) = fs::read_dir(current_snapshot) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            collect_removed_checkpoint_files(root, snapshot_root, &path, changed);
+        } else if kind.is_file() {
+            if let Ok(relative) = path.strip_prefix(snapshot_root) {
+                let current = root.join(relative);
+                if !current.is_file() {
+                    changed.insert(current);
+                }
+            }
+        }
+    }
 }
 
 /// Guarda o último projeto aberto para reabrir na próxima vez.
@@ -246,6 +382,41 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let created = create(&dir, "vazio", Kind::Empty).unwrap();
         assert!(created.join("scripts/build.sh").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checkpoint_captura_arquivos_do_projeto() {
+        let dir = std::env::temp_dir().join(format!("focuside-checkpoint-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap();
+        fs::write(dir.join("src/lib.rs"), "pub fn value() {}\n").unwrap();
+        fs::create_dir_all(dir.join(".focuside")).unwrap();
+        fs::write(dir.join(".focuside/private.txt"), "metadata\n").unwrap();
+
+        save_checkpoint(&dir).unwrap();
+        fs::write(dir.join("main.rs"), "changed\n").unwrap();
+        assert_eq!(
+            checkpoint_file(&dir, &dir.join("main.rs")).as_deref(),
+            Some("fn main() {}\n")
+        );
+        assert_eq!(
+            checkpoint_file(&dir, &dir.join("src/lib.rs")).as_deref(),
+            Some("pub fn value() {}\n")
+        );
+        assert!(checkpoint_file(&dir, &dir.join(".focuside/private.txt")).is_none());
+        ensure_checkpoint(&dir).unwrap();
+        assert_eq!(
+            checkpoint_file(&dir, &dir.join("main.rs")).as_deref(),
+            Some("fn main() {}\n")
+        );
+        fs::write(dir.join("new.txt"), "new\n").unwrap();
+        fs::remove_file(dir.join("src/lib.rs")).unwrap();
+        let changed = checkpoint_changed_paths(&dir);
+        assert!(changed.contains(&dir.join("main.rs")));
+        assert!(changed.contains(&dir.join("new.txt")));
+        assert!(changed.contains(&dir.join("src/lib.rs")));
         let _ = fs::remove_dir_all(&dir);
     }
 }

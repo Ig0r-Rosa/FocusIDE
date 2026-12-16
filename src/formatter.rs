@@ -9,6 +9,7 @@ pub fn format(source: &str, indent_width: usize) -> String {
     let mut quote: Option<char> = None;
     let mut escaped = false;
     let mut block_comment = false;
+    let mut blank_pending = false;
     let mut i = 0;
 
     while i < chars.len() {
@@ -48,7 +49,7 @@ pub fn format(source: &str, indent_width: usize) -> String {
                 line.push(chars[i]);
                 i += 1;
             }
-            write_line(&mut output, &mut line, depth, indent_width);
+            write_line(&mut output, &mut line, depth, indent_width, &mut blank_pending);
             i += usize::from(i < chars.len());
             continue;
         }
@@ -68,13 +69,15 @@ pub fn format(source: &str, indent_width: usize) -> String {
 
         match ch {
             '{' => {
-                write_line(&mut output, &mut line, depth, indent_width);
+                write_line(&mut output, &mut line, depth, indent_width, &mut blank_pending);
+                emit_blank(&mut output, &mut blank_pending);
                 write_indent(&mut output, depth, indent_width);
                 output.push_str("{\n");
                 depth += 1;
             }
             '}' => {
-                write_line(&mut output, &mut line, depth, indent_width);
+                write_line(&mut output, &mut line, depth, indent_width, &mut blank_pending);
+                emit_blank(&mut output, &mut blank_pending);
                 depth = depth.saturating_sub(1);
                 write_indent(&mut output, depth, indent_width);
                 output.push_str("}\n");
@@ -90,14 +93,15 @@ pub fn format(source: &str, indent_width: usize) -> String {
             ';' => {
                 line.push(ch);
                 if parens == 0 {
-                    write_line(&mut output, &mut line, depth, indent_width);
+                    write_line(&mut output, &mut line, depth, indent_width, &mut blank_pending);
                 }
             }
             '\n' | '\r' => {
                 if line.trim().is_empty() {
                     line.clear();
+                    blank_pending = true;
                 } else {
-                    write_line(&mut output, &mut line, depth, indent_width);
+                    write_line(&mut output, &mut line, depth, indent_width, &mut blank_pending);
                 }
             }
             c if c.is_whitespace() => append_separator(&mut line),
@@ -105,7 +109,7 @@ pub fn format(source: &str, indent_width: usize) -> String {
         }
         i += 1;
     }
-    write_line(&mut output, &mut line, depth, indent_width);
+    write_line(&mut output, &mut line, depth, indent_width, &mut blank_pending);
     while output.ends_with("\n\n") {
         output.pop();
     }
@@ -146,16 +150,27 @@ fn write_line(
     line: &mut String,
     depth: usize,
     width: usize,
+    blank_pending: &mut bool,
 ) {
     let text = line.trim();
     if text.is_empty() {
         line.clear();
         return;
     }
+    emit_blank(output, blank_pending);
     write_indent(output, depth, width);
     output.push_str(text);
     output.push('\n');
     line.clear();
+}
+
+fn emit_blank(output: &mut String, blank_pending: &mut bool) {
+    if *blank_pending {
+        if !output.is_empty() && !output.ends_with("\n\n") {
+            output.push('\n');
+        }
+        *blank_pending = false;
+    }
 }
 
 #[cfg(test)]
@@ -178,5 +193,14 @@ mod tests {
         assert!(result.contains("let x = \"}\";"));
         assert!(result.contains("// {"));
         assert!(result.ends_with("}\n"));
+    }
+
+    #[test]
+    fn preserves_one_blank_line_where_source_had_blank_lines() {
+        let source = "int main(){\n \n\n}\n\n\nfor() {}";
+        assert_eq!(
+            format(source, 4),
+            "int main()\n{\n\n}\n\nfor()\n{\n}\n"
+        );
     }
 }

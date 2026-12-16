@@ -11,6 +11,7 @@ use vte4::prelude::*;
 use crate::ui::Ui;
 
 const ROOT: &str = "term-root";
+const PID: &str = "term-child-pid";
 const PART: i32 = 30;
 
 #[derive(Clone, Copy)]
@@ -88,6 +89,7 @@ fn hide_kind(ui: &Ui, kind: Kind) {
 
 fn panel() -> gtk4::Box {
     let panel = gtk4::Box::new(Orientation::Vertical, 0);
+    unsafe { panel.set_data(PID, std::rc::Rc::new(std::cell::Cell::new(None::<i32>))) };
     panel.add_css_class("term-panel");
     panel.set_halign(Align::End);
     panel.set_valign(Align::Fill);
@@ -138,8 +140,9 @@ fn ensure_shell(panel: &gtk4::Box, root: &Path) {
 }
 
 fn spawn_in(panel: &gtk4::Box, root: &Path, cmd: &[&str]) {
+    stop_child(panel);
     clear(panel);
-    let term = make(root, cmd);
+    let term = make(root, cmd, panel);
     watch_exit(&term, panel);
     panel.append(&term);
 }
@@ -154,6 +157,7 @@ fn close_if_current(panel: &gtk4::Box, term: &vte4::Terminal) {
     if child.downcast_ref::<vte4::Terminal>() != Some(term) {
         return;
     }
+    set_pid(panel, None);
     panel.set_visible(false);
     clear(panel);
 }
@@ -168,6 +172,45 @@ fn clear(panel: &gtk4::Box) {
     }
 }
 
+fn pid_cell(panel: &gtk4::Box) -> Option<std::rc::Rc<std::cell::Cell<Option<i32>>>> {
+    let ptr = unsafe { panel.data::<std::rc::Rc<std::cell::Cell<Option<i32>>>>(PID) }?;
+    Some(unsafe { ptr.as_ref() }.clone())
+}
+
+fn set_pid(panel: &gtk4::Box, pid: Option<i32>) {
+    if let Some(cell) = pid_cell(panel) {
+        cell.set(pid);
+    }
+}
+
+fn stop_child(panel: &gtk4::Box) {
+    let pid = pid_cell(panel).and_then(|cell| cell.take());
+    if let Some(pid) = pid {
+        terminate_process_group(pid);
+    }
+}
+
+fn terminate_process_group(pid: i32) {
+    // VTE starts the shell as the PTY session leader. Signal its process group
+    // (scripts and commands inherit it) and the leader as a fallback.
+    unsafe {
+        libc::kill(-pid, libc::SIGTERM);
+        libc::kill(pid, libc::SIGTERM);
+        libc::kill(-pid, libc::SIGHUP);
+    }
+}
+
+pub fn shutdown(ui: &Ui) {
+    for panel in [ui.term_shell.borrow().clone(), ui.term_task.borrow().clone()]
+        .into_iter()
+        .flatten()
+    {
+        stop_child(&panel);
+        panel.set_visible(false);
+        clear(&panel);
+    }
+}
+
 fn remember(panel: &gtk4::Box, root: &Path) {
     unsafe { panel.set_data(ROOT, root.to_path_buf()) };
 }
@@ -177,14 +220,14 @@ fn stored(panel: &gtk4::Box) -> Option<PathBuf> {
     Some(unsafe { ptr.as_ref() }.clone())
 }
 
-fn make(root: &Path, cmd: &[&str]) -> vte4::Terminal {
+fn make(root: &Path, cmd: &[&str], panel: &gtk4::Box) -> vte4::Terminal {
     let term = vte4::Terminal::new();
     term.set_hexpand(true);
     term.set_vexpand(true);
     term.set_size(1, 1);
     term.set_scroll_on_output(true);
     paint(&term);
-    launch(&term, root, cmd);
+    launch(&term, root, cmd, panel);
     term
 }
 
@@ -197,7 +240,7 @@ fn color(red: u8, green: u8, blue: u8, alpha: f32) -> gtk4::gdk::RGBA {
     gtk4::gdk::RGBA::new(red as f32 / 255.0, green as f32 / 255.0, blue as f32 / 255.0, alpha)
 }
 
-fn launch(term: &vte4::Terminal, root: &Path, cmd: &[&str]) {
+fn launch(term: &vte4::Terminal, root: &Path, cmd: &[&str], panel: &gtk4::Box) {
     let dir = root.to_string_lossy().into_owned();
     let env = shell_env();
     let refs: Vec<&str> = env.iter().map(String::as_str).collect();
@@ -210,7 +253,24 @@ fn launch(term: &vte4::Terminal, root: &Path, cmd: &[&str]) {
         || {},
         -1,
         None::<&gtk4::gio::Cancellable>,
-        |_| {},
+        {
+            let panel = panel.clone();
+            let term = term.clone();
+            move |result| match result {
+                Ok(pid) => {
+                    let current = panel
+                        .first_child()
+                        .and_then(|child| child.downcast::<vte4::Terminal>().ok())
+                        .is_some_and(|child| child == term);
+                    if current {
+                        set_pid(&panel, Some(pid.0));
+                    } else {
+                        terminate_process_group(pid.0);
+                    }
+                }
+                Err(_) => {}
+            }
+        },
     );
 }
 

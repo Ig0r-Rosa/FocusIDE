@@ -23,8 +23,14 @@ pub fn mount(window: &ApplicationWindow) -> Box {
     bind_config(&bar, &ui);
     bind_recent(&bar, &ui);
     bind_organize(&bar, &ui);
+    bind_checkpoint(&bar, &ui);
     bind_tools(&bar, &ui);
     bind_save(window, &ui);
+    let ui_close = ui.clone();
+    window.connect_close_request(move |_| {
+        crate::terminal::shutdown(&ui_close);
+        gtk4::glib::Propagation::Proceed
+    });
     start_autosync(&ui);
     restore_last(&ui);
     column(&bar.widget, &body)
@@ -85,6 +91,11 @@ fn bind_recent(bar: &bar::Bar, ui: &Ui) {
 fn bind_organize(bar: &bar::Bar, ui: &Ui) {
     let ui = ui.clone();
     bar.organize.connect_clicked(move |_| actions::organize_code(&ui));
+}
+
+fn bind_checkpoint(bar: &bar::Bar, ui: &Ui) {
+    let ui = ui.clone();
+    bar.checkpoint.connect_clicked(move |_| actions::create_checkpoint(&ui));
 }
 
 fn bind_tools(bar: &bar::Bar, ui: &Ui) {
