@@ -35,7 +35,24 @@ pub fn create(parent: &Path, name: &str, kind: Kind) -> io::Result<PathBuf> {
 
 pub fn ensure_scripts(root: &Path) {
     let dir = root.join("scripts");
-    let _ = fs::create_dir_all(dir);
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let install = dir.join("instalar.sh");
+    if !install.exists() {
+        let _ = write_script(
+            &dir,
+            "instalar.sh",
+            include_str!("../templates/TemplateCpp/scripts/instalar.sh"),
+        );
+    }
+    let requirements = dir.join("requirements.txt");
+    if !requirements.exists() {
+        let _ = fs::write(
+            requirements,
+            "# Pacotes necessários do sistema, um por linha.\n",
+        );
+    }
 }
 
 pub fn load_favorites(root: &Path) -> Vec<PathBuf> {
