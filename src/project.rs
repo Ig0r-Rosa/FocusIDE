@@ -123,6 +123,38 @@ pub fn recent_files(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+pub fn recently_modified_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    collect_modified_files(root, &mut files);
+    files.sort_by(|(path_a, time_a), (path_b, time_b)| {
+        time_b.cmp(time_a).then_with(|| path_a.cmp(path_b))
+    });
+    files
+        .into_iter()
+        .take(RECENT_LIMIT)
+        .map(|(path, _)| path)
+        .collect()
+}
+
+fn collect_modified_files(root: &Path, files: &mut Vec<(PathBuf, std::time::SystemTime)>) {
+    let Ok(entries) = fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if checkpoint_excluded(&name) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            collect_modified_files(&path, files);
+        } else if kind.is_file() {
+            if let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) {
+                files.push((path, modified));
+            }
+        }
+    }
+}
+
 pub fn save_checkpoint(root: &Path) -> io::Result<()> {
     let dir = root.join(".focuside");
     fs::create_dir_all(&dir)?;

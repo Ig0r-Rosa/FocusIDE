@@ -1,6 +1,6 @@
 //! Peças da janela que as ações compartilham.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::{Box, Label, Stack};
@@ -16,6 +16,7 @@ pub struct Ui {
     pub title: Label,
     pub browser: Rc<RefCell<Option<Box>>>,
     pub recent: Rc<RefCell<Option<Box>>>,
+    pub recent_modified: Rc<Cell<bool>>,
     pub term_shell: Rc<RefCell<Option<Box>>>,
     pub term_task: Rc<RefCell<Option<Box>>>,
 }

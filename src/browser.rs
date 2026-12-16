@@ -72,15 +72,30 @@ pub fn hide_center(ui: &Ui) {
     hide_card(&panel);
 }
 
-pub fn show_recent(ui: &Ui, paths: Vec<PathBuf>) {
+fn show_recent(ui: &Ui, root: &std::path::Path) {
     if let Some(project_panel) = ui.browser.borrow().clone() {
         close(&project_panel);
     }
     let Some(panel) = ui.recent.borrow().clone() else { return };
-    if panel.is_visible() {
-        set_open(&panel, false);
-        return;
-    }
+    let showing_modified = ui.recent_modified.get();
+    let column = gtk4::Box::new(Orientation::Vertical, 4);
+    column.set_halign(Align::Start);
+    column.set_valign(Align::Start);
+    column.set_size_request(3 * TILE_W + 2 * GAP, -1);
+
+    let mode_button = tiny_button(
+        if showing_modified { "Últimos acessados" } else { "Últimos alterados" },
+        if showing_modified { "Mostrar os arquivos acessados recentemente" } else { "Mostrar os arquivos alterados recentemente" },
+    );
+    mode_button.set_halign(Align::End);
+    let ui_mode = ui.clone();
+    let root_mode = root.to_path_buf();
+    mode_button.connect_clicked(move |_| {
+        ui_mode.recent_modified.set(!ui_mode.recent_modified.get());
+        show_recent(&ui_mode, &root_mode);
+    });
+    column.append(&mode_button);
+
     let flow = FlowBox::new();
     flow.set_selection_mode(gtk4::SelectionMode::None);
     flow.set_min_children_per_line(3);
@@ -91,6 +106,11 @@ pub fn show_recent(ui: &Ui, paths: Vec<PathBuf>) {
     flow.add_css_class("file-grid");
     flow.set_halign(Align::Start);
     flow.set_valign(Align::Start);
+    let paths = if showing_modified {
+        project::recently_modified_files(root)
+    } else {
+        project::recent_files(root)
+    };
     for path in paths.into_iter().take(9) {
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("arquivo").to_string();
         let item = Item {
@@ -104,7 +124,8 @@ pub fn show_recent(ui: &Ui, paths: Vec<PathBuf>) {
         flow.insert(&recent_cell(&item, ui, &panel), -1);
     }
     flow.set_size_request(3 * TILE_W + 2 * GAP, 3 * TILE_H + 2 * GAP);
-    set_body(&panel, &flow);
+    column.append(&flow);
+    set_body(&panel, &column);
     set_open(&panel, true);
 }
 
@@ -114,7 +135,7 @@ pub fn toggle_recent(ui: &Ui) {
         set_open(&panel, false);
     } else {
         let Some(root) = ui.state.borrow().root.clone() else { return };
-        show_recent(ui, project::recent_files(&root));
+        show_recent(ui, &root);
     }
 }
 

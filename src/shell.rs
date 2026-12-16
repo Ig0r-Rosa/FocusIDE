@@ -60,6 +60,7 @@ fn build_ui(_window: &ApplicationWindow, bar: &bar::Bar) -> Ui {
         title: bar.title.clone(),
         browser: Rc::new(RefCell::new(None)),
         recent: Rc::new(RefCell::new(None)),
+        recent_modified: Rc::new(Cell::new(false)),
         term_shell: Rc::new(RefCell::new(None)),
         term_task: Rc::new(RefCell::new(None)),
     };
