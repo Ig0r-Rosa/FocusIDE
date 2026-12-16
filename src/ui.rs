@@ -15,6 +15,7 @@ pub struct Ui {
     pub stack: Stack,
     pub title: Label,
     pub browser: Rc<RefCell<Option<Box>>>,
+    pub recent: Rc<RefCell<Option<Box>>>,
     pub term_shell: Rc<RefCell<Option<Box>>>,
     pub term_task: Rc<RefCell<Option<Box>>>,
 }

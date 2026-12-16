@@ -18,6 +18,8 @@ pub struct Editor {
     pub view: View,
     buffer: Buffer,
     edges: Rc<Edges>,
+    hier: Rc<RefCell<Hier>>,
+    font_css: Rc<CssProvider>,
 }
 
 struct Edges {
@@ -26,13 +28,34 @@ struct Edges {
     look: RefCell<Look>,
 }
 
+struct Hier {
+    enabled: bool,
+    base: i32,
+    step: i32,
+    min: i32,
+    applying: Cell<bool>,
+}
+
 pub fn build() -> Editor {
     let column = Box::new(Orientation::Vertical, 0);
     column.set_vexpand(true);
-    let (row, buffer, view, edges) = source_area(config::load());
+    let look = config::load();
+    let (row, buffer, view, edges) = source_area(look.clone());
+    let font_css = Rc::new(CssProvider::new());
+    attach_font_css(&view, &font_css);
+    let hier = Rc::new(RefCell::new(Hier {
+        enabled: look.hierarchy,
+        base: look.base_font,
+        step: look.font_step,
+        min: look.min_font,
+        applying: Cell::new(false),
+    }));
+    let editor = Editor { widget: column.clone(), view, buffer, edges, hier, font_css };
     column.append(&row);
-    column.append(&cursor_bar(&buffer));
-    Editor { widget: column, view, buffer, edges }
+    column.append(&cursor_bar(&editor.buffer));
+    apply_look_editor(&editor, &look);
+    watch_hierarchy(&editor);
+    editor
 }
 
 impl Editor {
@@ -81,7 +104,7 @@ impl Editor {
     }
 
     pub fn look(&self) -> Look {
-        *self.edges.look.borrow()
+        self.edges.look.borrow().clone()
     }
 
     pub fn set_look(&self, look: Look) {
@@ -92,8 +115,8 @@ impl Editor {
 fn source_area(look: Look) -> (Box, Buffer, View, Rc<Edges>) {
     let buffer = Buffer::new(None);
     buffer.set_highlight_syntax(true);
-    let color = apply_dark_scheme(&buffer);
-    paint_edges(&color);
+    let editor_color = apply_dark_scheme(&buffer);
+    paint_edges(&look.base_color, &editor_color);
     let view = View::with_buffer(&buffer);
     tune_view(&view);
     let edges = edges(look);
@@ -133,23 +156,25 @@ fn scroll(view: &View) -> ScrolledWindow {
 fn watch_edges(row: &Box, edges: &Rc<Edges>, view: &View) {
     let edges = edges.clone();
     let view = view.clone();
-    let seen = Rc::new(Cell::new((0, 0, 0, 0)));
+    let seen = Rc::new(Cell::new((0, 0, 0, 0, 0)));
     row.add_tick_callback(move |row, _| {
         fit_edges(row, &edges, &view, &seen);
         ControlFlow::Continue
     });
 }
 
-fn fit_edges(row: &Box, edges: &Edges, view: &View, seen: &Cell<(i32, i32, i32, i32)>) {
-    let look = *edges.look.borrow();
-    let key = (row.width(), look.left, look.right, look.top_lines);
+fn fit_edges(row: &Box, edges: &Edges, view: &View, seen: &Cell<(i32, i32, i32, i32, i32)>) {
+    let look = edges.look.borrow().clone();
+    let key = (row.width(), look.left, look.right, look.top_lines, look.bottom_lines);
     if row.width() <= 0 || key == seen.get() {
         return;
     }
     seen.set(key);
     edges.left.set_width_request(percent(row.width(), look.left));
     edges.right.set_width_request(percent(row.width(), look.right));
-    view.set_top_margin(line_px(view) * look.top_lines.max(0));
+    let px = line_px(view);
+    view.set_top_margin(px * look.top_lines.max(0));
+    view.set_bottom_margin(px * look.bottom_lines.max(0));
 }
 
 fn percent(width: i32, value: i32) -> i32 {
@@ -169,6 +194,7 @@ fn tune_view(view: &View) {
     view.set_highlight_current_line(true);
 }
 
+/// Esquema escuro de sempre; o fundo do texto vem dele.
 fn apply_dark_scheme(buffer: &Buffer) -> String {
     let manager = sourceview5::StyleSchemeManager::default();
     for name in ["Adwaita-dark", "classic-dark", "oblivion"] {
@@ -194,12 +220,16 @@ fn safe_color(color: &str) -> bool {
     !color.is_empty() && color.len() <= 32 && color.chars().all(ok)
 }
 
-/// Degradê da barra até a cor real do texto. A borda escura some.
-fn paint_edges(color: &str) {
+/// Degradê das margens: começa na cor da IDE e termina no fundo do texto.
+fn paint_edges(base: &str, editor: &str) {
     let css = format!(
-        ".edge-left {{ background-image: linear-gradient(to right, #11111b, {color}); }}\
-         .edge-right {{ background-image: linear-gradient(to left, #11111b, {color}); }}\
-         textview border {{ background-color: {color}; }}"
+        "window {{ background-color: {base}; }}\
+         .topbar {{ background-color: {base}; }}\
+         .footer {{ background-color: {base}; }}\
+         textview {{ background-color: {editor}; }}\
+         .edge-left {{ background-color: {editor}; background-image: linear-gradient(to right, {base}, {editor}); }}\
+         .edge-right {{ background-color: {editor}; background-image: linear-gradient(to left, {base}, {editor}); }}\
+         textview border {{ background-color: {editor}; }}"
     );
     let provider = CssProvider::new();
     provider.load_from_string(&css);
@@ -235,4 +265,157 @@ fn show_cursor(buffer: &Buffer, label: &Label) {
     let line = here.line() + 1;
     let column = here.line_offset() + 1;
     label.set_text(&format!("Ln {line}, Col {column}"));
+}
+
+#[allow(deprecated)]
+fn attach_font_css(view: &View, provider: &CssProvider) {
+    use gtk4::prelude::StyleContextExt;
+    let ctx = view.style_context();
+    ctx.add_provider(provider, gtk4::STYLE_PROVIDER_PRIORITY_USER);
+}
+
+fn apply_font_css(provider: &CssProvider, family: &str, size_px: i32) {
+    let family = family.replace('\'', "").replace('"', "");
+    // GtkSourceView's line-number gutter is a separate widget.  Styling only
+    // `textview` leaves its numbers at the theme's default size, which makes
+    // them collide with lines when the editor font is enlarged.
+    let css = format!(
+        "textview {{ font-family: '{family}', monospace; font-size: {size_px}px; }}\
+         textview gutter, textview gutter line-numbers {{ \
+             font-family: '{family}', monospace; font-size: {size_px}px; \
+         }}"
+    );
+    provider.load_from_string(&css);
+}
+
+pub fn apply_look(ui: &crate::ui::Ui, look: &Look) {
+    apply_look_editor(&ui.editor, look);
+}
+
+fn apply_look_editor(editor: &Editor, look: &Look) {
+    *editor.edges.look.borrow_mut() = look.clone();
+    {
+        let mut h = editor.hier.borrow_mut();
+        h.enabled = look.hierarchy;
+        h.base = look.base_font;
+        h.step = look.font_step;
+        h.min = look.min_font;
+    }
+    apply_font_css(&editor.font_css, &look.font_family, look.base_font);
+    let editor_color = apply_dark_scheme(&editor.buffer);
+    paint_edges(&look.base_color, &editor_color);
+    // force edge/margin recalculation next tick
+    editor.view.set_top_margin(line_px(&editor.view) * look.top_lines.max(0));
+    editor.view.set_bottom_margin(line_px(&editor.view) * look.bottom_lines.max(0));
+    apply_hierarchy(editor);
+}
+
+fn watch_hierarchy(editor: &Editor) {
+    let editor_clone = editor.clone();
+    editor.buffer.connect_changed(move |_| {
+        apply_hierarchy(&editor_clone);
+    });
+}
+
+fn apply_hierarchy(editor: &Editor) {
+    let (enabled, base, step, min, applying) = {
+        let h = editor.hier.borrow();
+        (h.enabled, h.base, h.step, h.min, h.applying.clone())
+    };
+    if applying.get() { return; }
+    applying.set(true);
+    clear_size_tags(&editor.buffer);
+    if enabled {
+        apply_size_tags(&editor.buffer, base, step, min);
+    }
+    applying.set(false);
+}
+
+fn clear_size_tags(buffer: &Buffer) {
+    let start = buffer.start_iter();
+    let end = buffer.end_iter();
+    let table = buffer.tag_table();
+    // remove a generous range; tags are named fsz-<line index>
+    let max = buffer.line_count().max(0) as i32 + 500;
+    for i in 0..max {
+        let name = format!("fsz-{i}");
+        if let Some(tag) = table.lookup(&name) {
+            buffer.remove_tag(&tag, &start, &end);
+        }
+    }
+}
+
+fn apply_size_tags(buffer: &Buffer, base: i32, step: i32, min: i32) {
+    let Some(text) = buffer_text(buffer) else { return };
+    let table = buffer.tag_table();
+    let mut level: i32 = 0;
+    let mut line_start: usize = 0;
+    let lines: Vec<&str> = text.split('\n').collect();
+    for (idx, line) in lines.iter().enumerate() {
+        let leading_closes = count_leading_closes(line);
+        let level_before = (level - leading_closes).max(0);
+        let depth = level_before;
+        let size = (base - depth * step).max(min);
+        let line_end = line_start + line.len();
+        apply_line_tag(buffer, &table, idx as i32, line_start as i32, line_end as i32, size);
+        // update level for next line: add opens, subtract closes (including leading)
+        let opens = count_char(line, '{');
+        let closes = count_char(line, '}');
+        level = (level + opens - closes).max(0);
+        line_start = line_end + 1; // +
+
+        let _ = idx;
+    }
+}
+
+fn buffer_text(buffer: &Buffer) -> Option<String> {
+    let start = buffer.start_iter();
+    let end = buffer.end_iter();
+    Some(buffer.text(&start, &end, true).to_string())
+}
+
+fn count_char(s: &str, c: char) -> i32 {
+    s.chars().filter(|&x| x == c).count() as i32
+}
+
+fn count_leading_closes(line: &str) -> i32 {
+    let mut n = 0;
+    for ch in line.chars() {
+        if ch.is_whitespace() { continue; }
+        if ch == '}' { n += 1; continue; }
+        break;
+    }
+    n
+}
+
+fn apply_line_tag(buffer: &Buffer, table: &gtk4::TextTagTable, idx: i32, start_off: i32, end_off: i32, size_px: i32) {
+    let name = format!("fsz-{idx}");
+    let tag = match table.lookup(&name) {
+        Some(t) => t,
+        None => {
+            let t = gtk4::TextTag::new(Some(&name));
+            table.add(&t);
+            t
+        }
+    };
+    // Pango units (SCALE = 1024). This sets absolute size in pango units.
+    tag.set_size(size_px * gtk4::pango::SCALE);
+    let start = buffer.iter_at_offset(char_offset_for_byte(buffer, start_off));
+    let end = buffer.iter_at_offset(char_offset_for_byte(buffer, end_off));
+    buffer.apply_tag(&tag, &start, &end);
+}
+
+/// Convert a byte-ish offset (we tracked chars by len() of &str slices in bytes) to char offset.
+fn char_offset_for_byte(buffer: &Buffer, byte_off: i32) -> i32 {
+    // Walk: get text up to byte_off and count chars. Simpler: clamp by char count.
+    // Since we built offsets from Rust str byte lengths, map via text.
+    let start = buffer.start_iter();
+    let end = buffer.end_iter();
+    let text = buffer.text(&start, &end, true);
+    let bytes = text.as_str().as_bytes();
+    let b = (byte_off.max(0) as usize).min(bytes.len());
+    // ensure char boundary
+    let mut b2 = b;
+    while b2 > 0 && !text.is_char_boundary(b2) { b2 -= 1; }
+    text[..b2].chars().count() as i32
 }

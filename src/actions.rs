@@ -84,6 +84,7 @@ fn show_new(host: &gtk4::Box, ui: &Ui) {
 
 pub fn use_project(ui: &Ui, root: PathBuf) {
     project::remember_project(&root);
+    project::ensure_scripts(&root);
     let favorites = project::load_favorites(&root);
     let last = project::last_file(&root);
     remember_root(ui, &root, favorites);
@@ -118,9 +119,14 @@ pub fn open_file(ui: &Ui, path: &std::path::Path) -> bool {
     if let Some(root) = root {
         project::remember_file(&root, path);
     }
+    project::remember_recent(path);
     ui.stack.set_visible_child_name("editor");
     show_file_title(ui, path);
     true
+}
+
+pub fn show_recent(ui: &Ui) {
+    crate::browser::show_recent(ui, project::recent_files());
 }
 
 /// Título: nome do projeto - nome do arquivo, sem o caminho da pasta.

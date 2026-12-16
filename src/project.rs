@@ -33,6 +33,11 @@ pub fn create(parent: &Path, name: &str, kind: Kind) -> io::Result<PathBuf> {
     Ok(dest)
 }
 
+pub fn ensure_scripts(root: &Path) {
+    let dir = root.join("scripts");
+    let _ = fs::create_dir_all(dir);
+}
+
 pub fn load_favorites(root: &Path) -> Vec<PathBuf> {
     let file = root.join(".focuside/favoritos.txt");
     let Ok(text) = fs::read_to_string(file) else {
@@ -61,6 +66,37 @@ pub fn last_file(root: &Path) -> Option<PathBuf> {
     let rel = text.lines().next()?.trim();
     let path = root.join(rel);
     inside(root, &path).then_some(path)
+}
+
+pub fn forget_file(root: &Path) {
+    let _ = fs::remove_file(root.join(".focuside/ultimo.txt"));
+}
+
+const RECENT_LIMIT: usize = 9;
+
+pub fn remember_recent(file: &Path) {
+    let Some(path) = std::env::var_os("HOME").map(PathBuf::from).map(|p| p.join(".config/focuside/recentes.txt")) else { return };
+    let mut files = recent_files();
+    files.retain(|item| item != file && item.is_file());
+    files.insert(0, file.to_path_buf());
+    files.truncate(RECENT_LIMIT);
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let text: String = files.iter().map(|item| format!("{}\n", item.display())).collect();
+    let _ = fs::write(path, text);
+}
+
+pub fn recent_files() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
+    let Ok(text) = fs::read_to_string(home.join(".config/focuside/recentes.txt")) else { return Vec::new() };
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .take(RECENT_LIMIT)
+        .collect()
 }
 
 /// Guarda o último projeto aberto para reabrir na próxima vez.

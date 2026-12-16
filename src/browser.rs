@@ -34,15 +34,18 @@ pub fn layer(stack: &Stack, button: &Button, ui: &Ui) -> Overlay {
     let overlay = Overlay::new();
     overlay.set_child(Some(stack));
     let panel = panel_box();
+    let recent_panel = recent_panel_box();
     let catcher = catcher_layer(&panel);
     let card = center_box();
     remember_catcher(&panel, &catcher);
     remember_card(&panel, &card);
     overlay.add_overlay(&catcher);
     overlay.add_overlay(&panel);
+    overlay.add_overlay(&recent_panel);
     crate::terminal::mount(&overlay, ui);
     overlay.add_overlay(&card);
     *ui.browser.borrow_mut() = Some(panel.clone());
+    *ui.recent.borrow_mut() = Some(recent_panel);
     let ui_btn = ui.clone();
     let panel_btn = panel.clone();
     button.connect_clicked(move |_| toggle(&panel_btn, &ui_btn));
@@ -62,6 +65,59 @@ pub fn show_center(ui: &Ui, body: &impl IsA<gtk4::Widget>) {
 pub fn hide_center(ui: &Ui) {
     let Some(panel) = ui.browser.borrow().clone() else { return };
     hide_card(&panel);
+}
+
+pub fn show_recent(ui: &Ui, paths: Vec<PathBuf>) {
+    if let Some(project_panel) = ui.browser.borrow().clone() {
+        close(&project_panel);
+    }
+    let Some(panel) = ui.recent.borrow().clone() else { return };
+    let flow = FlowBox::new();
+    flow.set_selection_mode(gtk4::SelectionMode::None);
+    flow.set_min_children_per_line(3);
+    flow.set_max_children_per_line(3);
+    flow.set_column_spacing(GAP as u32);
+    flow.set_row_spacing(GAP as u32);
+    flow.set_homogeneous(true);
+    flow.add_css_class("file-grid");
+    flow.set_halign(Align::Start);
+    flow.set_valign(Align::Start);
+    for path in paths.into_iter().take(9) {
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("arquivo").to_string();
+        let item = Item {
+            path,
+            name,
+            folder: false,
+            favorite: false,
+            favorites_dir: false,
+        };
+        flow.insert(&recent_cell(&item, ui, &panel), -1);
+    }
+    flow.set_size_request(3 * TILE_W + 2 * GAP, 3 * TILE_H + 2 * GAP);
+    inset(&flow);
+    set_body(&panel, &flow);
+    panel.set_visible(true);
+}
+
+fn recent_panel_box() -> gtk4::Box {
+    let panel = gtk4::Box::new(Orientation::Vertical, 0);
+    panel.add_css_class("browser");
+    panel.set_halign(Align::Start);
+    panel.set_valign(Align::Start);
+    panel.set_visible(false);
+    panel.set_margin_top(8);
+    panel.set_margin_start(8);
+    panel.set_margin_bottom(8);
+    panel.set_size_request(3 * TILE_W + 2 * GAP + 32, 3 * TILE_H + 2 * GAP + 32);
+    panel
+}
+
+fn recent_cell(item: &Item, ui: &Ui, panel: &gtk4::Box) -> Overlay {
+    let overlay = Overlay::new();
+    overlay.set_valign(Align::Start);
+    overlay.set_vexpand(false);
+    overlay.set_child(Some(&tile_button(item, ui, panel)));
+    overlay
 }
 
 fn panel_box() -> gtk4::Box {
@@ -282,6 +338,9 @@ fn focus_later(entry: gtk4::Entry) {
 }
 
 fn toggle(panel: &gtk4::Box, ui: &Ui) {
+    if let Some(recent) = ui.recent.borrow().clone() {
+        recent.set_visible(false);
+    }
     if ui.state.borrow().root.is_none() {
         close(panel);
         return;
@@ -311,6 +370,8 @@ fn open_parent(state: &State) -> Option<PathBuf> {
 }
 
 fn show(panel: &gtk4::Box, ui: &Ui) {
+    panel.set_size_request(-1, -1);
+    panel.set_width_request(panel_width());
     set_body(panel, &browser(ui, panel));
 }
 
@@ -336,8 +397,38 @@ fn header(ui: &Ui, popover: &gtk4::Box) -> gtk4::Box {
     row.append(&back_button(ui, popover));
     append_switch(&row, ui);
     row.append(&spacer());
+    append_file_actions(&row, ui, popover);
+    append_folder_actions(&row, ui, popover);
     append_create(&row, ui, popover);
     row
+}
+
+fn append_file_actions(row: &gtk4::Box, ui: &Ui, popover: &gtk4::Box) {
+    let has_file = ui.state.borrow().file.is_some();
+    if !has_file { return; }
+    let rename = tiny_button("Renomear", "Renomear o arquivo aberto");
+    let ui_r = ui.clone();
+    let pop_r = popover.clone();
+    rename.connect_clicked(move |_| open_rename(&ui_r, &pop_r));
+    let delete = tiny_button("Deletar", "Deletar o arquivo aberto");
+    let ui_d = ui.clone();
+    let pop_d = popover.clone();
+    delete.connect_clicked(move |_| open_delete_confirm(&ui_d, &pop_d));
+    row.append(&rename);
+    row.append(&delete);
+}
+
+fn append_folder_actions(row: &gtk4::Box, ui: &Ui, popover: &gtk4::Box) {
+    let inside = {
+        let state = ui.state.borrow();
+        !state.showing_favorites && state.folder.is_some() && state.folder != state.root
+    };
+    if !inside { return; }
+    let button = tiny_button("Deletar pasta", "Deletar a pasta atual e seu conteúdo");
+    let ui = ui.clone();
+    let popover = popover.clone();
+    button.connect_clicked(move |_| open_folder_delete_confirm(&ui, &popover));
+    row.append(&button);
 }
 
 fn append_switch(row: &gtk4::Box, ui: &Ui) {
@@ -422,6 +513,180 @@ fn go_up(ui: &Ui, popover: &gtk4::Box) {
     }
     drop(state);
     refresh(popover, ui);
+}
+
+fn open_rename(ui: &Ui, panel: &gtk4::Box) {
+    let Some(path) = ui.state.borrow().file.clone() else { return };
+    let Some(name) = path.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()) else { return };
+    let parent = path.parent().map(PathBuf::from).unwrap_or_default();
+    let entry = gtk4::Entry::new();
+    entry.set_text(&name);
+    entry.set_width_request(240);
+    let error = error_label();
+    let form = gtk4::Box::new(Orientation::Vertical, 8);
+    form.set_halign(Align::Center);
+    form.append(&Label::new(Some("Renomear arquivo")));
+    form.append(&entry);
+    form.append(&error);
+    let row = gtk4::Box::new(Orientation::Horizontal, 8);
+    row.set_halign(Align::Center);
+    let back = tiny_button("Voltar", "Fecha a caixa");
+    let panel_b = panel.clone();
+    back.connect_clicked(move |_| hide_card(&panel_b));
+    let ok = tiny_button("Renomear", "Aplica o novo nome");
+    let ui_ok = ui.clone();
+    let panel_ok = panel.clone();
+    let entry_ok = entry.clone();
+    let error_ok = error.clone();
+    let parent_ok = parent.clone();
+    ok.connect_clicked(move |_| submit_rename(&entry_ok, &error_ok, &ui_ok, &panel_ok, &parent_ok, &name));
+    row.append(&back);
+    row.append(&ok);
+    form.append(&row);
+    remember_error(&form, &error);
+    show_card(panel, &form);
+    focus_later(entry);
+}
+
+fn submit_rename(entry: &gtk4::Entry, error: &Label, ui: &Ui, panel: &gtk4::Box, parent: &std::path::Path, old_name: &str) {
+    let new_name = entry.text().trim().to_string();
+    if new_name.is_empty() || !project::valid_name(&new_name) {
+        set_error(error, "Nome inválido");
+        return;
+    }
+    if new_name == old_name {
+        hide_card(panel);
+        return;
+    }
+    let from = parent.join(old_name);
+    let to = parent.join(&new_name);
+    if to.exists() {
+        set_error(error, "Já existe");
+        return;
+    }
+    // salva antes de renomear para não perder edições
+    crate::actions::save(ui);
+    if let Err(err) = fs::rename(&from, &to) {
+        set_error(error, &err.to_string());
+        return;
+    }
+    {
+        let mut state = ui.state.borrow_mut();
+        state.file = Some(to.clone());
+        if let Some(i) = state.favorites.iter().position(|p| p == &from) {
+            state.favorites[i] = to.clone();
+        }
+        if let Some(root) = state.root.clone() {
+            let _ = project::save_favorites(&root, &state.favorites);
+        }
+    }
+    let _ = ui.editor.load(&to);
+    hide_card(panel);
+    crate::actions::open_file(ui, &to);
+    refresh(panel, ui);
+}
+
+fn open_delete_confirm(ui: &Ui, panel: &gtk4::Box) {
+    let column = gtk4::Box::new(Orientation::Vertical, 8);
+    column.set_halign(Align::Center);
+    let label = Label::new(Some("Deletar arquivo? (sim/não)"));
+    label.set_halign(Align::Center);
+    column.append(&label);
+    let row = gtk4::Box::new(Orientation::Horizontal, 8);
+    row.set_halign(Align::Center);
+    let no = tiny_button("Não", "Cancela");
+    let panel_no = panel.clone();
+    no.connect_clicked(move |_| hide_card(&panel_no));
+    let yes = tiny_button("Sim", "Deleta o arquivo");
+    let ui_yes = ui.clone();
+    let panel_yes = panel.clone();
+    yes.connect_clicked(move |_| delete_current(&ui_yes, &panel_yes));
+    row.append(&no);
+    row.append(&yes);
+    column.append(&row);
+    show_card(panel, &column);
+}
+
+fn delete_current(ui: &Ui, panel: &gtk4::Box) {
+    let Some(path) = ui.state.borrow().file.clone() else { hide_card(panel); return };
+    if let Err(err) = fs::remove_file(&path) {
+        crate::actions::show_message(ui, &format!("Não deletou: {err}"));
+        return;
+    }
+    {
+        let mut state = ui.state.borrow_mut();
+        state.file = None;
+        state.favorites.retain(|p| p != &path);
+        if let Some(root) = state.root.clone() {
+            let _ = project::save_favorites(&root, &state.favorites);
+        }
+    }
+    if let Some(root) = ui.state.borrow().root.clone() {
+        project::forget_file(&root);
+    }
+    ui.stack.set_visible_child_name("blank");
+    if let Some(root) = ui.state.borrow().root.clone() {
+        crate::bar::set_title(&ui.title, &root.file_name().and_then(|n| n.to_str()).unwrap_or("projeto").to_string());
+    }
+    hide_card(panel);
+    refresh(panel, ui);
+}
+
+fn open_folder_delete_confirm(ui: &Ui, panel: &gtk4::Box) {
+    let column = gtk4::Box::new(Orientation::Vertical, 8);
+    column.set_halign(Align::Center);
+    let label = Label::new(Some("Deletar pasta? (sim/não)"));
+    label.set_halign(Align::Center);
+    column.append(&label);
+    let row = gtk4::Box::new(Orientation::Horizontal, 8);
+    row.set_halign(Align::Center);
+    let no = tiny_button("Não", "Cancela");
+    let panel_no = panel.clone();
+    no.connect_clicked(move |_| hide_card(&panel_no));
+    let yes = tiny_button("Sim", "Deleta a pasta e seu conteúdo");
+    let ui_yes = ui.clone();
+    let panel_yes = panel.clone();
+    yes.connect_clicked(move |_| delete_current_folder(&ui_yes, &panel_yes));
+    row.append(&no);
+    row.append(&yes);
+    column.append(&row);
+    show_card(panel, &column);
+}
+
+fn delete_current_folder(ui: &Ui, panel: &gtk4::Box) {
+    let (folder, root, file) = {
+        let state = ui.state.borrow();
+        (state.folder.clone(), state.root.clone(), state.file.clone())
+    };
+    let Some(folder) = folder else { hide_card(panel); return };
+    let Some(root) = root else { hide_card(panel); return };
+    if folder == root || !folder.starts_with(&root) {
+        hide_card(panel);
+        return;
+    }
+    if let Err(err) = fs::remove_dir_all(&folder) {
+        crate::actions::show_message(ui, &format!("Não deletou: {err}"));
+        return;
+    }
+    let file_inside = file.as_deref().is_some_and(|path| path.starts_with(&folder));
+    {
+        let mut state = ui.state.borrow_mut();
+        state.folder = folder.parent().filter(|parent| parent.starts_with(&root)).map(PathBuf::from).or(Some(root.clone()));
+        state.showing_favorites = false;
+        state.favorites.retain(|path| !path.starts_with(&folder));
+        if file_inside {
+            state.file = None;
+            state.file_mtime = None;
+        }
+        let _ = project::save_favorites(&root, &state.favorites);
+    }
+    if file_inside {
+        project::forget_file(&root);
+        ui.stack.set_visible_child_name("blank");
+        crate::bar::set_title(&ui.title, &root.file_name().and_then(|n| n.to_str()).unwrap_or("projeto").to_string());
+    }
+    hide_card(panel);
+    refresh(panel, ui);
 }
 
 fn ask_create(ui: &Ui, panel: &gtk4::Box, folder: bool) {
@@ -600,11 +865,15 @@ fn grid_height() -> i32 {
 }
 
 fn cell(item: &Item, ui: &Ui, popover: &gtk4::Box) -> Overlay {
+    cell_inner(item, ui, popover, true)
+}
+
+fn cell_inner(item: &Item, ui: &Ui, popover: &gtk4::Box, show_favorite: bool) -> Overlay {
     let overlay = Overlay::new();
     overlay.set_valign(Align::Start);
     overlay.set_vexpand(false);
     overlay.set_child(Some(&tile_button(item, ui, popover)));
-    if !item.folder {
+    if !item.folder && show_favorite {
         overlay.add_overlay(&corner_star(item, ui, popover));
     }
     overlay

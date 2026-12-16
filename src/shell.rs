@@ -21,6 +21,7 @@ pub fn mount(window: &ApplicationWindow) -> Box {
     let ui = build_ui(window, &bar);
     let body = browser::layer(&ui.stack, &bar.project, &ui);
     bind_config(&bar, &ui);
+    bind_recent(&bar, &ui);
     bind_tools(&bar, &ui);
     bind_save(window, &ui);
     start_autosync(&ui);
@@ -51,6 +52,7 @@ fn build_ui(_window: &ApplicationWindow, bar: &bar::Bar) -> Ui {
         stack: stack.clone(),
         title: bar.title.clone(),
         browser: Rc::new(RefCell::new(None)),
+        recent: Rc::new(RefCell::new(None)),
         term_shell: Rc::new(RefCell::new(None)),
         term_task: Rc::new(RefCell::new(None)),
     };
@@ -72,6 +74,11 @@ fn column(bar: &impl IsA<gtk4::Widget>, body: &impl IsA<gtk4::Widget>) -> Box {
 fn bind_config(bar: &bar::Bar, ui: &Ui) {
     let ui = ui.clone();
     bar.config.connect_clicked(move |_| crate::config::open(&ui));
+}
+
+fn bind_recent(bar: &bar::Bar, ui: &Ui) {
+    let ui = ui.clone();
+    bar.recent.connect_clicked(move |_| actions::show_recent(&ui));
 }
 
 fn bind_tools(bar: &bar::Bar, ui: &Ui) {
