@@ -76,6 +76,48 @@ button.choice {
   padding-right: 16px;
 }
 
+.settings-panel {
+  min-width: 360px;
+  padding: 18px;
+  border-radius: 12px;
+  background: #1e1e2e;
+}
+
+.settings-title {
+  color: #cdd6f4;
+  font-size: 18px;
+  font-weight: 700;
+  margin: 4px 0;
+}
+
+.settings-subtitle {
+  color: #a6adc8;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+.setting-row {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(205, 214, 244, 0.08);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.setting-row label {
+  color: #cdd6f4;
+  font-size: 12px;
+}
+
+.settings-panel button.choice {
+  border-radius: 8px;
+}
+
+.hierarchy-toggle {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
 button.tiny {
   min-height: 22px;
   padding: 0 6px;
@@ -101,13 +143,6 @@ button.file-tile:hover {
 
 .file-name {
   font-size: 11px;
-}
-
-button.star {
-  min-width: 22px;
-  min-height: 22px;
-  padding: 0;
-  color: #f9e2af;
 }
 
 .browser {

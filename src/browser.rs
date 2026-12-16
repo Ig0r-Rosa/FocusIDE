@@ -429,7 +429,6 @@ fn header(ui: &Ui, popover: &gtk4::Box) -> gtk4::Box {
 
 fn append_switch(row: &gtk4::Box, ui: &Ui) {
     if at_root(&ui.state.borrow()) {
-        row.append(&switch_button(ui));
         row.append(&close_project_button(ui));
     }
 }
@@ -484,13 +483,6 @@ fn back_button(ui: &Ui, popover: &gtk4::Box) -> Button {
     let ui = ui.clone();
     let popover = popover.clone();
     button.connect_clicked(move |_| go_up(&ui, &popover));
-    button
-}
-
-fn switch_button(ui: &Ui) -> Button {
-    let button = tiny_button("Trocar", "Criar ou trocar de projeto");
-    let ui = ui.clone();
-    button.connect_clicked(move |_| actions::show_switch(&ui));
     button
 }
 
@@ -785,7 +777,18 @@ fn write_new(ui: &Ui, panel: &gtk4::Box, path: &std::path::Path, folder: bool, e
 }
 
 fn create_path(path: &std::path::Path, folder: bool) -> std::io::Result<()> {
-    if folder { fs::create_dir(path) } else { fs::write(path, "") }
+    if folder {
+        fs::create_dir(path)
+    } else {
+        fs::write(path, "")?;
+        if path.extension().is_some_and(|ext| ext == "sh") {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(path)?.permissions();
+            permissions.set_mode(permissions.mode() | 0o111);
+            fs::set_permissions(path, permissions)?;
+        }
+        Ok(())
+    }
 }
 
 fn finish_create(ui: &Ui, popover: &gtk4::Box, path: &std::path::Path, folder: bool) {
@@ -856,17 +859,10 @@ fn grid_height() -> i32 {
 }
 
 fn cell(item: &Item, ui: &Ui, popover: &gtk4::Box) -> Overlay {
-    cell_inner(item, ui, popover, true)
-}
-
-fn cell_inner(item: &Item, ui: &Ui, popover: &gtk4::Box, show_favorite: bool) -> Overlay {
     let overlay = Overlay::new();
     overlay.set_valign(Align::Start);
     overlay.set_vexpand(false);
     overlay.set_child(Some(&tile_button(item, ui, popover)));
-    if !item.folder && show_favorite {
-        overlay.add_overlay(&corner_star(item, ui, popover));
-    }
     overlay
 }
 
@@ -894,18 +890,26 @@ fn tile_button_with_context(item: &Item, ui: &Ui, popover: &gtk4::Box, context_m
         let anchor = button.clone();
         let item_path = item.path.clone();
         let item_is_folder = item.folder;
+        let is_favorite = item.favorite;
         let ui = ui.clone();
         let popover = popover.clone();
         right_click.connect_pressed(move |gesture, _, _, _| {
             gesture.set_state(gtk4::EventSequenceState::Claimed);
-            show_context_menu(&anchor, &ui, &popover, &item_path, item_is_folder);
+            show_context_menu(&anchor, &ui, &popover, &item_path, item_is_folder, is_favorite);
         });
         button.add_controller(right_click);
     }
     button
 }
 
-fn show_context_menu(anchor: &Button, ui: &Ui, panel: &gtk4::Box, path: &std::path::Path, folder: bool) {
+fn show_context_menu(
+    anchor: &Button,
+    ui: &Ui,
+    panel: &gtk4::Box,
+    path: &std::path::Path,
+    folder: bool,
+    favorite: bool,
+) {
     let menu = gtk4::Popover::new();
     let options = gtk4::Box::new(Orientation::Vertical, 4);
     let rename = tiny_button("Renomear", "Renomear");
@@ -918,6 +922,22 @@ fn show_context_menu(anchor: &Button, ui: &Ui, panel: &gtk4::Box, path: &std::pa
         open_rename_path(&ui_rename, &panel_rename, &path_rename, folder);
     });
     options.append(&rename);
+
+    if !folder {
+        let favorite_button = tiny_button(
+            if favorite { "Desfavoritar" } else { "Favoritar" },
+            if favorite { "Remover dos favoritos" } else { "Adicionar aos favoritos" },
+        );
+        let ui_favorite = ui.clone();
+        let panel_favorite = panel.clone();
+        let path_favorite = path.to_path_buf();
+        let menu_favorite = menu.clone();
+        favorite_button.connect_clicked(move |_| {
+            menu_favorite.popdown();
+            toggle_star(&ui_favorite, &panel_favorite, &path_favorite);
+        });
+        options.append(&favorite_button);
+    }
 
     let delete = tiny_button("Deletar", "Deletar");
     let ui_delete = ui.clone();
@@ -979,25 +999,6 @@ fn name_label(name: &str) -> Label {
         .build();
     label.set_xalign(0.5);
     label
-}
-
-fn corner_star(item: &Item, ui: &Ui, popover: &gtk4::Box) -> Button {
-    let button = star_button(item, ui, popover);
-    button.set_halign(Align::End);
-    button.set_valign(Align::Start);
-    button
-}
-
-fn star_button(item: &Item, ui: &Ui, popover: &gtk4::Box) -> Button {
-    let mark = if item.favorite { "★" } else { "☆" };
-    let button = Button::with_label(mark);
-    button.add_css_class("star");
-    button.set_tooltip_text(Some("Favorito"));
-    let path = item.path.clone();
-    let ui = ui.clone();
-    let popover = popover.clone();
-    button.connect_clicked(move |_| toggle_star(&ui, &popover, &path));
-    button
 }
 
 fn activate(ui: &Ui, popover: &gtk4::Box, path: &std::path::Path, folder: bool, favorites_dir: bool) {

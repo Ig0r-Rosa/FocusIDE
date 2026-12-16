@@ -22,6 +22,10 @@ pub fn settings() -> Image {
     paint(include_bytes!("../icons/settings.png"), LIGHT)
 }
 
+pub fn organize() -> Image {
+    paint(include_bytes!("../icons/task.png"), LIGHT)
+}
+
 pub fn compile() -> Image {
     paint(include_bytes!("../icons/config.png"), LIGHT)
 }

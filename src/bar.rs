@@ -16,6 +16,7 @@ pub struct Bar {
     pub widget: Overlay,
     pub recent: Button,
     pub project: Button,
+    pub organize: Button,
     pub config: Button,
     pub scripts: MenuButton,
     pub terminal: Button,
@@ -27,18 +28,19 @@ pub struct Bar {
 pub fn build() -> Bar {
     let recent = icon_button(icons::recent(), "Recentes");
     let project = icon_button(icons::files(), "Projeto");
+    let organize = icon_button(icons::organize(), "Organizar código");
     let config = icon_button(icons::settings(), "Config");
     let scripts = scripts_menu();
     let terminal = icon_button(icons::terminal(), "Terminal");
     let compile = icon_button(icons::compile(), "Compilar");
     let run = icon_button(icons::run(), "Executar");
     let title = project_name();
-    let row = button_row(&recent, &project, &config, &scripts, &terminal, &compile, &run);
+    let row = button_row(&recent, &project, &organize, &config, &scripts, &terminal, &compile, &run);
     let overlay = Overlay::builder().child(&row).build();
     overlay.add_overlay(&title);
     set_title(&title, "FocusIDE");
     watch_width(&overlay, &title);
-    Bar { widget: overlay, recent, project, config, scripts, terminal, compile, run, title }
+    Bar { widget: overlay, recent, project, organize, config, scripts, terminal, compile, run, title }
 }
 
 /// Grava o nome inteiro e mostra a versão que cabe no centro da janela.
@@ -50,6 +52,7 @@ pub fn set_title(label: &Label, full: &str) {
 fn button_row(
     recent: &Button,
     project: &Button,
+    organize: &Button,
     config: &Button,
     scripts: &MenuButton,
     terminal: &Button,
@@ -60,7 +63,7 @@ fn button_row(
         .orientation(Orientation::Horizontal)
         .css_classes(["topbar"])
         .build();
-    bar.append(&side(&left_buttons(recent, project, config)));
+    bar.append(&side(&left_buttons(recent, project, organize, config)));
     bar.append(&gap());
     bar.append(&side(&right_buttons(scripts, terminal, compile, run)));
     bar
@@ -80,10 +83,11 @@ fn side(buttons: &[gtk4::Widget]) -> Box {
     row
 }
 
-fn left_buttons(recent: &Button, project: &Button, config: &Button) -> Vec<gtk4::Widget> {
+fn left_buttons(recent: &Button, project: &Button, organize: &Button, config: &Button) -> Vec<gtk4::Widget> {
     vec![
         recent.clone().into(),
         project.clone().into(),
+        organize.clone().into(),
         config.clone().into(),
     ]
 }

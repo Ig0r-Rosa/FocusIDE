@@ -4,6 +4,7 @@ mod bar;
 mod browser;
 mod config;
 mod editor;
+mod formatter;
 mod icons;
 mod project;
 mod scripts;

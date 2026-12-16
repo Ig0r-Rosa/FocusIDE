@@ -103,6 +103,24 @@ impl Editor {
         self.buffer.is_modified()
     }
 
+    pub fn format_structure(&self) -> bool {
+        let start = self.buffer.start_iter();
+        let end = self.buffer.end_iter();
+        let source = self.buffer.text(&start, &end, true).to_string();
+        let formatted = crate::formatter::format(&source, 4);
+        if formatted == source {
+            return false;
+        }
+
+        let cursor = self.buffer.cursor_position();
+        self.buffer.set_text(&formatted);
+        self.buffer.set_modified(true);
+        let mut iter = self.buffer.iter_at_offset(cursor.min(self.buffer.char_count()));
+        self.buffer.place_cursor(&iter);
+        self.view.scroll_to_iter(&mut iter, 0.1, false, 0.0, 0.0);
+        true
+    }
+
     pub fn look(&self) -> Look {
         self.edges.look.borrow().clone()
     }
@@ -186,7 +204,9 @@ fn line_px(view: &View) -> i32 {
 }
 
 fn tune_view(view: &View) {
-    view.set_monospace(true);
+    // Family is chosen in the editor settings; forcing GtkSourceView's
+    // monospace flag overrides the selected font-family CSS.
+    view.set_monospace(false);
     view.set_show_line_numbers(true);
     view.set_tab_width(4);
     view.set_insert_spaces_instead_of_tabs(true);

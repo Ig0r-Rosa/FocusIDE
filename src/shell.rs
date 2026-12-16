@@ -22,6 +22,7 @@ pub fn mount(window: &ApplicationWindow) -> Box {
     let body = browser::layer(&ui.stack, &bar.project, &ui);
     bind_config(&bar, &ui);
     bind_recent(&bar, &ui);
+    bind_organize(&bar, &ui);
     bind_tools(&bar, &ui);
     bind_save(window, &ui);
     start_autosync(&ui);
@@ -79,6 +80,11 @@ fn bind_config(bar: &bar::Bar, ui: &Ui) {
 fn bind_recent(bar: &bar::Bar, ui: &Ui) {
     let ui = ui.clone();
     bar.recent.connect_clicked(move |_| browser::toggle_recent(&ui));
+}
+
+fn bind_organize(bar: &bar::Bar, ui: &Ui) {
+    let ui = ui.clone();
+    bar.organize.connect_clicked(move |_| actions::organize_code(&ui));
 }
 
 fn bind_tools(bar: &bar::Bar, ui: &Ui) {

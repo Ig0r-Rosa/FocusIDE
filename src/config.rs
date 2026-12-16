@@ -56,20 +56,6 @@ enum Page {
     Font,
 }
 
-const FONTS: &[&str] = &[
-    "Monospace",
-    "JetBrains Mono",
-    "Fira Code",
-    "Fira Mono",
-    "Source Code Pro",
-    "Ubuntu Mono",
-    "DejaVu Sans Mono",
-    "Cascadia Mono",
-    "Hack",
-    "Iosevka",
-    "Noto Sans Mono",
-];
-
 pub fn load() -> Look {
     let Ok(text) = std::fs::read_to_string(path()) else {
         return Look::default();
@@ -92,10 +78,14 @@ fn show_main(ui: &Ui) {
 
 fn main_menu(ui: &Ui) -> gtk4::Box {
     let column = gtk4::Box::new(Orientation::Vertical, 8);
+    column.add_css_class("settings-panel");
     column.set_width_request(260);
-    let title = Label::new(Some("Configurações"));
-    title.set_halign(gtk4::Align::Center);
+    let title = section_title("Configurações");
+    title.add_css_class("settings-title");
     column.append(&title);
+    let subtitle = Label::new(Some("Personalize sua área de edição"));
+    subtitle.add_css_class("settings-subtitle");
+    column.append(&subtitle);
     column.append(&menu_button(ui, "Espaçamento", Page::Spacing));
     column.append(&menu_button(ui, "Cor", Page::Color));
     column.append(&menu_button(ui, "Fonte", Page::Font));
@@ -128,6 +118,7 @@ fn spacing_form(ui: &Ui) -> gtk4::Box {
     let look = ui.editor.look();
     let column = gtk4::Box::new(Orientation::Vertical, 8);
     column.set_width_request(340);
+    column.add_css_class("settings-panel");
     column.append(&section_title("Espaçamento"));
     let left = add_spin(&column, "Margem esquerda", look.left, 40);
     let right = add_spin(&column, "Margem direita", look.right, 40);
@@ -162,9 +153,9 @@ fn color_form(ui: &Ui) -> gtk4::Box {
     let look = ui.editor.look();
     let column = gtk4::Box::new(Orientation::Vertical, 8);
     column.set_width_request(340);
+    column.add_css_class("settings-panel");
     column.append(&section_title("Cor"));
-    column.append(&Label::new(Some("Cor da IDE")));
-    column.append(&color_button(ui, &look.base_color));
+    column.append(&setting_row("Cor da IDE", &color_button(ui, &look.base_color)));
     column.append(&back_button(ui));
     column
 }
@@ -173,12 +164,14 @@ fn font_form(ui: &Ui) -> gtk4::Box {
     let look = ui.editor.look();
     let column = gtk4::Box::new(Orientation::Vertical, 8);
     column.set_width_request(340);
+    column.add_css_class("settings-panel");
     column.append(&section_title("Fonte"));
-    column.append(&Label::new(Some("Fonte")));
-    column.append(&font_dropdown(ui, &look.font_family));
+    let font_section = setting_row("Família da fonte", &font_dropdown(ui, &look.font_family));
+    column.append(&font_section);
 
     let hier = gtk4::CheckButton::with_label("Fonte por hierarquia (maior no topo, menor dentro)");
     hier.set_active(look.hierarchy);
+    hier.add_css_class("hierarchy-toggle");
     column.append(&hier);
     let base_font = add_spin(&column, "Tamanho base (px)", look.base_font, 40);
     let font_step = add_spin(&column, "Diferença por nível (px)", look.font_step, 6);
@@ -186,7 +179,9 @@ fn font_form(ui: &Ui) -> gtk4::Box {
     bind_spin(&base_font, ui, Slot::BaseFont);
     bind_spin(&font_step, ui, Slot::FontStep);
     bind_spin(&min_font, ui, Slot::MinFont);
-    bind_hierarchy(&hier, ui);
+    font_step.set_sensitive(look.hierarchy);
+    min_font.set_sensitive(look.hierarchy);
+    bind_hierarchy(&hier, ui, &font_step, &min_font);
     column.append(&back_button(ui));
     column
 }
@@ -194,14 +189,25 @@ fn font_form(ui: &Ui) -> gtk4::Box {
 fn section_title(text: &str) -> Label {
     let label = Label::new(Some(text));
     label.set_halign(gtk4::Align::Center);
+    label.add_css_class("settings-title");
     label
 }
 
 fn add_spin(column: &gtk4::Box, title: &str, value: i32, max: i32) -> SpinButton {
-    column.append(&Label::new(Some(title)));
     let spin = spin(value, max);
-    column.append(&spin);
+    column.append(&setting_row(title, &spin));
     spin
+}
+
+fn setting_row(title: &str, control: &impl IsA<gtk4::Widget>) -> gtk4::Box {
+    let row = gtk4::Box::new(Orientation::Horizontal, 10);
+    row.add_css_class("setting-row");
+    let label = Label::new(Some(title));
+    label.set_halign(gtk4::Align::Start);
+    label.set_hexpand(true);
+    row.append(&label);
+    row.append(control);
+    row
 }
 
 fn spin(value: i32, max: i32) -> SpinButton {
@@ -216,9 +222,16 @@ fn bind_spin(spin: &SpinButton, ui: &Ui, slot: Slot) {
     spin.connect_value_changed(move |spin| update(&ui, |look| set_slot(look, slot, spin.value() as i32)));
 }
 
-fn bind_hierarchy(check: &gtk4::CheckButton, ui: &Ui) {
+fn bind_hierarchy(check: &gtk4::CheckButton, ui: &Ui, step: &SpinButton, min: &SpinButton) {
     let ui = ui.clone();
-    check.connect_toggled(move |check| update(&ui, |look| look.hierarchy = check.is_active()));
+    let step = step.clone();
+    let min = min.clone();
+    check.connect_toggled(move |check| {
+        let enabled = check.is_active();
+        step.set_sensitive(enabled);
+        min.set_sensitive(enabled);
+        update(&ui, |look| look.hierarchy = enabled);
+    });
 }
 
 fn color_button(ui: &Ui, current: &str) -> ColorDialogButton {
@@ -234,10 +247,26 @@ fn color_button(ui: &Ui, current: &str) -> ColorDialogButton {
 }
 
 fn font_dropdown(ui: &Ui, current: &str) -> DropDown {
-    let names: Vec<&str> = FONTS.to_vec();
-    let list = StringList::new(&names);
+    let mut names: Vec<String> = ui
+        .editor
+        .view
+        .create_pango_context()
+        .list_families()
+        .into_iter()
+        .filter(|family| family.is_monospace())
+        .map(|family| family.name().to_string())
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    if !names.iter().any(|name| name == current) {
+        names.insert(0, current.to_string());
+    }
+    if names.is_empty() {
+        names.push("Monospace".into());
+    }
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let list = StringList::new(&refs);
     let drop = DropDown::new(Some(list), gtk4::Expression::NONE);
-    let selected = FONTS.iter().position(|f| *f == current).unwrap_or(0) as u32;
+    let selected = names.iter().position(|font| font == current).unwrap_or(0) as u32;
     drop.set_selected(selected);
     let ui = ui.clone();
     drop.connect_selected_notify(move |drop| {

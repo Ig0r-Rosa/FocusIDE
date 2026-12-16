@@ -25,11 +25,6 @@ pub fn choices(ui: &Ui) -> gtk4::Box {
     menu_box(ui, false)
 }
 
-/// Menu Trocar no centro da janela. A grade de pastas continua aberta.
-pub fn show_switch(ui: &Ui) {
-    crate::browser::show_center(ui, &menu_box(ui, true));
-}
-
 fn menu_box(ui: &Ui, leave: bool) -> gtk4::Box {
     let host = gtk4::Box::new(Orientation::Vertical, 6);
     host.set_halign(Align::Center);
@@ -125,6 +120,14 @@ pub fn open_file(ui: &Ui, path: &std::path::Path) -> bool {
     true
 }
 
+pub fn organize_code(ui: &Ui) {
+    if ui.state.borrow().file.is_none() {
+        show_message(ui, "Abra um arquivo antes de organizar o código.");
+        return;
+    }
+    ui.editor.format_structure();
+}
+
 /// Título: nome do projeto - nome do arquivo, sem o caminho da pasta.
 fn show_file_title(ui: &Ui, path: &std::path::Path) {
     let title = format!("{} - {}", project_label(ui), folder_name(path));
@@ -161,6 +164,15 @@ pub fn open_script(ui: &Ui, name: &str) {
             if let Err(err) = std::fs::create_dir_all(parent).and_then(|_| std::fs::write(&path, "")) {
                 show_message(ui, &format!("Não criou o script: {err}"));
                 return;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(metadata) = std::fs::metadata(&path) {
+                    let mut permissions = metadata.permissions();
+                    permissions.set_mode(permissions.mode() | 0o111);
+                    let _ = std::fs::set_permissions(&path, permissions);
+                }
             }
         }
     }
