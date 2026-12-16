@@ -111,7 +111,8 @@ pub fn toggle_recent(ui: &Ui) {
     if panel.is_visible() {
         set_open(&panel, false);
     } else {
-        show_recent(ui, project::recent_files());
+        let Some(root) = ui.state.borrow().root.clone() else { return };
+        show_recent(ui, project::recent_files(&root));
     }
 }
 

@@ -113,8 +113,8 @@ pub fn open_file(ui: &Ui, path: &std::path::Path) -> bool {
     drop(state);
     if let Some(root) = root {
         project::remember_file(&root, path);
+        project::remember_recent(&root, path);
     }
-    project::remember_recent(path);
     ui.stack.set_visible_child_name("editor");
     show_file_title(ui, path);
     true

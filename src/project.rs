@@ -74,11 +74,18 @@ pub fn forget_file(root: &Path) {
 
 const RECENT_LIMIT: usize = 9;
 
-pub fn remember_recent(file: &Path) {
-    let Some(path) = std::env::var_os("HOME").map(PathBuf::from).map(|p| p.join(".config/focuside/recentes.txt")) else { return };
-    let mut files = recent_files();
-    files.retain(|item| item != file && item.is_file());
-    files.insert(0, file.to_path_buf());
+pub fn remember_recent(root: &Path, file: &Path) {
+    let Ok(relative) = file.strip_prefix(root) else { return };
+    if !inside(root, file) {
+        return;
+    }
+    let path = root.join(".focuside/recentes.txt");
+    let mut files: Vec<PathBuf> = recent_files(root)
+        .into_iter()
+        .filter_map(|item| item.strip_prefix(root).ok().map(Path::to_path_buf))
+        .filter(|item| item != relative)
+        .collect();
+    files.insert(0, relative.to_path_buf());
     files.truncate(RECENT_LIMIT);
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);
@@ -87,14 +94,13 @@ pub fn remember_recent(file: &Path) {
     let _ = fs::write(path, text);
 }
 
-pub fn recent_files() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
-    let Ok(text) = fs::read_to_string(home.join(".config/focuside/recentes.txt")) else { return Vec::new() };
+pub fn recent_files(root: &Path) -> Vec<PathBuf> {
+    let Ok(text) = fs::read_to_string(root.join(".focuside/recentes.txt")) else { return Vec::new() };
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .map(PathBuf::from)
-        .filter(|path| path.is_file())
+        .map(|line| root.join(line))
+        .filter(|path| inside(root, path))
         .take(RECENT_LIMIT)
         .collect()
 }
