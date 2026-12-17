@@ -17,6 +17,7 @@ pub struct Bar {
     pub recent: Button,
     pub project: Button,
     pub organize: Button,
+    pub markdown: Button,
     pub config: Button,
     pub scripts: MenuButton,
     pub checkpoint: Button,
@@ -30,6 +31,13 @@ pub fn build() -> Bar {
     let recent = icon_button(icons::recent(), "Recentes");
     let project = icon_button(icons::files(), "Projeto");
     let organize = icon_button(icons::organize(), "Organizar código");
+    let markdown = Button::with_label("MD: Preview");
+    markdown.add_css_class("bar");
+    markdown.set_tooltip_text(Some("Alternar entre preview Markdown e editor"));
+    // Switching from WebKit to the source view should not require a first
+    // click just to move keyboard focus onto this toolbar control.
+    markdown.set_focus_on_click(false);
+    markdown.set_visible(false);
     let config = icon_button(icons::settings(), "Config");
     let scripts = scripts_menu();
     let checkpoint = checkpoint_button();
@@ -37,12 +45,12 @@ pub fn build() -> Bar {
     let compile = icon_button(icons::compile(), "Compilar");
     let run = icon_button(icons::run(), "Executar");
     let title = project_name();
-    let row = button_row(&recent, &project, &organize, &config, &scripts, &checkpoint, &terminal, &compile, &run);
+    let row = button_row(&recent, &project, &organize, &markdown, &config, &scripts, &checkpoint, &terminal, &compile, &run);
     let overlay = Overlay::builder().child(&row).build();
     overlay.add_overlay(&title);
     set_title(&title, "FocusIDE");
     watch_width(&overlay, &title);
-    Bar { widget: overlay, recent, project, organize, config, scripts, checkpoint, terminal, compile, run, title }
+    Bar { widget: overlay, recent, project, organize, markdown, config, scripts, checkpoint, terminal, compile, run, title }
 }
 
 /// Grava o nome inteiro e mostra a versão que cabe no centro da janela.
@@ -55,6 +63,7 @@ fn button_row(
     recent: &Button,
     project: &Button,
     organize: &Button,
+    markdown: &Button,
     config: &Button,
     scripts: &MenuButton,
     checkpoint: &Button,
@@ -66,7 +75,7 @@ fn button_row(
         .orientation(Orientation::Horizontal)
         .css_classes(["topbar"])
         .build();
-    bar.append(&side(&left_buttons(recent, project, organize, config)));
+    bar.append(&side(&left_buttons(recent, project, organize, config, markdown)));
     bar.append(&gap());
     bar.append(&side(&right_buttons(scripts, checkpoint, terminal, compile, run)));
     bar
@@ -86,12 +95,13 @@ fn side(buttons: &[gtk4::Widget]) -> Box {
     row
 }
 
-fn left_buttons(recent: &Button, project: &Button, organize: &Button, config: &Button) -> Vec<gtk4::Widget> {
+fn left_buttons(recent: &Button, project: &Button, organize: &Button, config: &Button, markdown: &Button) -> Vec<gtk4::Widget> {
     vec![
         recent.clone().into(),
         project.clone().into(),
         organize.clone().into(),
         config.clone().into(),
+        markdown.clone().into(),
     ]
 }
 
@@ -192,11 +202,12 @@ fn checkpoint_button() -> Button {
 }
 
 fn icon_button(image: Image, tip: &str) -> Button {
-    Button::builder()
+    let button = Button::builder()
         .tooltip_text(tip)
         .css_classes(["bar", "icon"])
         .child(&image)
-        .build()
+        .build();
+    button
 }
 
 fn scripts_menu() -> MenuButton {

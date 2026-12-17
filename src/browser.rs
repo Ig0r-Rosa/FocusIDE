@@ -72,6 +72,20 @@ pub fn hide_center(ui: &Ui) {
     hide_card(&panel);
 }
 
+pub fn center_is_visible(ui: &Ui) -> bool {
+    ui.browser
+        .borrow()
+        .as_ref()
+        .and_then(card_of)
+        .is_some_and(|card| card.is_visible())
+}
+
+pub fn popup_is_open(ui: &Ui) -> bool {
+    center_is_visible(ui)
+        || ui.recent.borrow().as_ref().is_some_and(|panel| panel.is_visible())
+        || ui.browser.borrow().as_ref().is_some_and(|panel| panel.is_visible())
+}
+
 fn show_recent(ui: &Ui, root: &std::path::Path) {
     if let Some(project_panel) = ui.browser.borrow().clone() {
         close(&project_panel);
@@ -447,8 +461,25 @@ fn header(ui: &Ui, popover: &gtk4::Box) -> gtk4::Box {
     row.append(&back_button(ui, popover));
     append_switch(&row, ui);
     row.append(&spacer());
+    append_show_folder(&row, ui);
     append_create(&row, ui, popover);
     row
+}
+
+fn append_show_folder(row: &gtk4::Box, ui: &Ui) {
+    let Some(folder) = ui.state.borrow().folder.clone() else { return };
+    let button = tiny_button("Mostrar na pasta", "Abrir a pasta atual no explorador de arquivos");
+    let ui = ui.clone();
+    button.connect_clicked(move |_| {
+        let uri = gtk4::gio::File::for_path(&folder).uri();
+        if let Err(error) = gtk4::gio::AppInfo::launch_default_for_uri(
+            uri.as_str(),
+            None::<&gtk4::gio::AppLaunchContext>,
+        ) {
+            actions::show_message(&ui, &format!("Não abriu a pasta: {error}"));
+        }
+    });
+    row.append(&button);
 }
 
 fn append_switch(row: &gtk4::Box, ui: &Ui) {
@@ -927,8 +958,43 @@ fn tile_button_with_context(item: &Item, ui: &Ui, popover: &gtk4::Box, context_m
             show_context_menu(&anchor, &ui, &popover, &item_path, item_is_folder, is_favorite);
         });
         button.add_controller(right_click);
+    } else if !context_menu && !folder && is_markdown_path(&item.path) {
+        let right_click = gtk4::GestureClick::new();
+        right_click.set_button(gtk4::gdk::BUTTON_SECONDARY);
+        let anchor = button.clone();
+        let item_path = item.path.clone();
+        let ui = ui.clone();
+        right_click.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk4::EventSequenceState::Claimed);
+            show_markdown_edit_menu(&anchor, &ui, &item_path);
+        });
+        button.add_controller(right_click);
     }
     button
+}
+
+fn is_markdown_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+fn show_markdown_edit_menu(anchor: &Button, ui: &Ui, path: &std::path::Path) {
+    let menu = gtk4::Popover::new();
+    let options = gtk4::Box::new(Orientation::Vertical, 4);
+    let edit = tiny_button("Editar", "Abrir o Markdown como texto");
+    let ui = ui.clone();
+    let path = path.to_path_buf();
+    let menu_edit = menu.clone();
+    edit.connect_clicked(move |_| {
+        menu_edit.popdown();
+        actions::open_file_as_text(&ui, &path);
+    });
+    options.append(&edit);
+    menu.set_child(Some(&options));
+    menu.set_parent(anchor);
+    menu.connect_closed(|menu| menu.unparent());
+    menu.popup();
 }
 
 fn show_context_menu(
@@ -941,6 +1007,17 @@ fn show_context_menu(
 ) {
     let menu = gtk4::Popover::new();
     let options = gtk4::Box::new(Orientation::Vertical, 4);
+    if !folder && is_markdown_path(path) {
+        let edit = tiny_button("Editar", "Abrir o Markdown como texto");
+        let ui_edit = ui.clone();
+        let path_edit = path.to_path_buf();
+        let menu_edit = menu.clone();
+        edit.connect_clicked(move |_| {
+            menu_edit.popdown();
+            actions::open_file_as_text(&ui_edit, &path_edit);
+        });
+        options.append(&edit);
+    }
     let rename = tiny_button("Renomear", "Renomear");
     let ui_rename = ui.clone();
     let panel_rename = panel.clone();

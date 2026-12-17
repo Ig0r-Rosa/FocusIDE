@@ -8,5 +8,7 @@ description = "IDE mínima em Rust: um editor, uma barra e scripts do próprio p
 gdk-pixbuf = "0.20"
 gtk4 = { version = "0.9", features = ["v4_12"] }
 libc = "0.2"
+pulldown-cmark = "0.13"
 sourceview5 = "0.9"
 vte4 = "0.8"
+webkit6 = "0.4.0"

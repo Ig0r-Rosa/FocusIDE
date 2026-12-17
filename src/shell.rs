@@ -3,8 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gtk4::gdk::{Key, ModifierType};
-use gtk4::gio::SimpleAction;
+use gtk4::gdk::ModifierType;
 use gtk4::prelude::*;
 use gtk4::{ApplicationWindow, Box, Orientation, Stack};
 
@@ -25,7 +24,8 @@ pub fn mount(window: &ApplicationWindow) -> Box {
     bind_organize(&bar, &ui);
     bind_checkpoint(&bar, &ui);
     bind_tools(&bar, &ui);
-    bind_save(window, &ui);
+    bind_markdown(&bar, &ui);
+    bind_shortcuts(window, &bar, &ui);
     let ui_close = ui.clone();
     window.connect_close_request(move |_| {
         crate::terminal::shutdown(&ui_close);
@@ -45,7 +45,9 @@ fn start_autosync(ui: &Ui) {
     let ui = ui.clone();
     gtk4::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
         crate::actions::autosave(&ui);
-        crate::actions::reload_if_changed(&ui);
+        if !browser::popup_is_open(&ui) {
+            crate::actions::reload_if_changed(&ui);
+        }
         gtk4::glib::ControlFlow::Continue
     });
 }
@@ -61,6 +63,8 @@ fn build_ui(_window: &ApplicationWindow, bar: &bar::Bar) -> Ui {
         browser: Rc::new(RefCell::new(None)),
         recent: Rc::new(RefCell::new(None)),
         recent_modified: Rc::new(Cell::new(false)),
+        markdown_button: bar.markdown.clone(),
+        organize_button: bar.organize.clone(),
         term_shell: Rc::new(RefCell::new(None)),
         term_task: Rc::new(RefCell::new(None)),
     };
@@ -97,6 +101,11 @@ fn bind_organize(bar: &bar::Bar, ui: &Ui) {
 fn bind_checkpoint(bar: &bar::Bar, ui: &Ui) {
     let ui = ui.clone();
     bar.checkpoint.connect_clicked(move |_| actions::create_checkpoint(&ui));
+}
+
+fn bind_markdown(bar: &bar::Bar, ui: &Ui) {
+    let ui = ui.clone();
+    bar.markdown.connect_clicked(move |_| actions::toggle_markdown(&ui));
 }
 
 fn bind_tools(bar: &bar::Bar, ui: &Ui) {
@@ -155,28 +164,102 @@ fn bind_menu(menu: &gtk4::MenuButton, ui: &Ui) {
     });
 }
 
-fn bind_save(window: &ApplicationWindow, ui: &Ui) {
-    let action = SimpleAction::new("save", None);
-    let ui_save = ui.clone();
-    action.connect_activate(move |_, _| actions::save(&ui_save));
-    window.add_action(&action);
-    let app = window.application().expect("aplicativo");
-    app.set_accels_for_action("win.save", &["<primary>s"]);
-    bind_key(ui);
+fn bind_shortcuts(window: &ApplicationWindow, bar: &bar::Bar, ui: &Ui) {
+    let controller = gtk4::EventControllerKey::new();
+    let ui = ui.clone();
+    let recent = bar.recent.clone();
+    let project = bar.project.clone();
+    let config = bar.config.clone();
+    let terminal = bar.terminal.clone();
+    let scripts = bar.scripts.clone();
+    let compile = bar.compile.clone();
+    let run = bar.run.clone();
+    let checkpoint = bar.checkpoint.clone();
+    let organize = bar.organize.clone();
+    let scripts_escape = bar.scripts.clone();
+    controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    controller.connect_key_pressed(move |_, key, _, mods| {
+        if key == gtk4::gdk::Key::Escape {
+            let mut closed = false;
+            if let Some(panel) = ui.browser.borrow().clone() {
+                if panel.is_visible() {
+                    browser::close(&panel);
+                    closed = true;
+                }
+            }
+            if let Some(panel) = ui.recent.borrow().clone() {
+                if panel.is_visible() {
+                    browser::toggle_recent(&ui);
+                    closed = true;
+                }
+            }
+            if browser::center_is_visible(&ui) {
+                browser::hide_center(&ui);
+                closed = true;
+            }
+            if scripts_escape.is_active() {
+                scripts_escape.set_active(false);
+                closed = true;
+            }
+            if closed { return gtk4::glib::Propagation::Stop; }
+        }
+        let ctrl = mods.contains(ModifierType::CONTROL_MASK);
+        let shift = mods.contains(ModifierType::SHIFT_MASK);
+        let alt = mods.contains(ModifierType::ALT_MASK);
+        if !ctrl { return gtk4::glib::Propagation::Proceed; }
+        let key_name = key.name().unwrap_or_default().to_string().to_lowercase();
+        if key_name.chars().count() == 1 && key_name.as_bytes()[0].is_ascii_digit() {
+            if shift {
+                return gtk4::glib::Propagation::Proceed;
+            }
+            let index = key_name.parse::<usize>().unwrap_or(0);
+            if !(1..=9).contains(&index) {
+                return gtk4::glib::Propagation::Proceed;
+            }
+            let root = { ui.state.borrow().root.clone() };
+            if let Some(root) = root {
+                let path = if alt {
+                    crate::project::recently_modified_files(&root).get(index - 1).cloned()
+                } else {
+                    crate::project::recent_files(&root).get(index - 1).cloned()
+                };
+                if let Some(path) = path {
+                    if path.is_file() {
+                        actions::open_file(&ui, &path);
+                    }
+                }
+            }
+            return gtk4::glib::Propagation::Stop;
+        }
+        if key_name == "m" {
+            actions::toggle_markdown(&ui);
+            return gtk4::glib::Propagation::Stop;
+        }
+        let names = [
+            ("Executar", "Ctrl+r"), ("Compilar", "Ctrl+b"), ("Projeto", "Ctrl+p"),
+            ("Recentes", "Ctrl+e"), ("Checkpoint", "Ctrl+t"), ("Terminal", "Ctrl+grave"),
+            ("Organizar código", "Ctrl+o"),
+            ("Aumentar fonte", "Ctrl+equal"), ("Diminuir fonte", "Ctrl+minus"),
+            ("Scripts", "Ctrl+s"), ("Configurações", "Ctrl+w"),
+            ("Sair do projeto", "Ctrl+Shift+p"),
+        ];
+        let actual = format!("Ctrl+{}{}", if shift { "Shift+" } else { "" }, key_name);
+        let matches = |name: &str, default: &str| crate::config::shortcut(name, default).eq_ignore_ascii_case(&actual);
+        if matches("Executar", names[0].1) { run.emit_clicked(); }
+        else if matches("Compilar", names[1].1) { compile.emit_clicked(); }
+        else if matches("Projeto", names[2].1) { project.emit_clicked(); }
+        else if matches("Recentes", names[3].1) { recent.emit_clicked(); }
+        else if matches("Checkpoint", names[4].1) { checkpoint.emit_clicked(); }
+        else if matches("Terminal", names[5].1) { terminal.emit_clicked(); }
+        else if matches("Organizar código", names[6].1) { organize.emit_clicked(); }
+        else if matches("Aumentar fonte", names[7].1) { crate::config::adjust_font_size(&ui, 1); }
+        else if matches("Diminuir fonte", names[8].1) { crate::config::adjust_font_size(&ui, -1); }
+        else if matches("Scripts", names[9].1) { scripts.set_active(!scripts.is_active()); }
+        else if matches("Configurações", names[10].1) { config.emit_clicked(); }
+        else if matches("Sair do projeto", names[11].1) { actions::close_project(&ui); }
+        else { return gtk4::glib::Propagation::Proceed; }
+        gtk4::glib::Propagation::Stop
+    });
+    window.add_controller(controller);
 }
 
-fn bind_key(ui: &Ui) {
-    let key = gtk4::EventControllerKey::new();
-    let ui_key = ui.clone();
-    key.connect_key_pressed(move |_, keyval, _, mods| save_key(keyval, mods, &ui_key));
-    ui.editor.view.add_controller(key);
-}
-
-fn save_key(key: Key, mods: ModifierType, ui: &Ui) -> gtk4::glib::Propagation {
-    let ctrl = mods.contains(ModifierType::CONTROL_MASK);
-    if ctrl && (key == Key::s || key == Key::S) {
-        actions::save(ui);
-        return gtk4::glib::Propagation::Stop;
-    }
-    gtk4::glib::Propagation::Proceed
-}

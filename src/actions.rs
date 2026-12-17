@@ -93,6 +93,8 @@ pub fn use_project(ui: &Ui, root: PathBuf) {
 }
 
 fn remember_root(ui: &Ui, root: &std::path::Path, favorites: Vec<PathBuf>) {
+    ui.markdown_button.set_visible(false);
+    ui.organize_button.set_sensitive(true);
     let mut state = ui.state.borrow_mut();
     state.root = Some(root.to_path_buf());
     state.folder = Some(root.to_path_buf());
@@ -102,10 +104,28 @@ fn remember_root(ui: &Ui, root: &std::path::Path, favorites: Vec<PathBuf>) {
 }
 
 pub fn open_file(ui: &Ui, path: &std::path::Path) -> bool {
-    if ui.editor.load(path).is_err() {
+    open_file_with_mode(ui, path, is_markdown(path))
+}
+
+pub fn open_file_as_text(ui: &Ui, path: &std::path::Path) -> bool {
+    open_file_with_mode(ui, path, false)
+}
+
+fn open_file_with_mode(ui: &Ui, path: &std::path::Path, preview: bool) -> bool {
+    let markdown = is_markdown(path);
+    let load_result = if markdown && preview {
+        ui.editor.load_without_focus(path)
+    } else {
+        ui.editor.load(path)
+    };
+    if load_result.is_err() {
         show_message(ui, "Não é um arquivo de texto.");
         return false;
     }
+    ui.markdown_button.set_visible(markdown);
+    ui.organize_button.set_sensitive(!markdown);
+    ui.markdown_button.set_label(if preview { "Editar MD" } else { "Preview MD" });
+    ui.editor.set_markdown_preview(path, markdown && preview);
     let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let mut state = ui.state.borrow_mut();
     state.file = Some(path.to_path_buf());
@@ -124,6 +144,20 @@ pub fn open_file(ui: &Ui, path: &std::path::Path) -> bool {
     ui.stack.set_visible_child_name("editor");
     show_file_title(ui, path);
     true
+}
+
+pub fn toggle_markdown(ui: &Ui) {
+    let Some(path) = ui.state.borrow().file.clone() else { return };
+    if !is_markdown(&path) {
+        return;
+    }
+    let preview = !ui.editor.is_markdown_preview();
+    ui.editor.set_markdown_preview(&path, preview);
+    ui.markdown_button.set_label(if preview { "Editar MD" } else { "Preview MD" });
+}
+
+fn is_markdown(path: &std::path::Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
 }
 
 pub fn create_checkpoint(ui: &Ui) {
@@ -146,8 +180,12 @@ pub fn create_checkpoint(ui: &Ui) {
 }
 
 pub fn organize_code(ui: &Ui) {
-    if ui.state.borrow().file.is_none() {
+    let file = ui.state.borrow().file.clone();
+    let Some(file) = file else {
         show_message(ui, "Abra um arquivo antes de organizar o código.");
+        return;
+    };
+    if is_markdown(&file) {
         return;
     }
     ui.editor.format_structure();
@@ -420,6 +458,8 @@ fn note_close(ui: &Ui) -> Button {
 /// Fecha o projeto atual e volta para a tela inicial.
 pub fn close_project(ui: &Ui) {
     crate::project::forget_project();
+    ui.markdown_button.set_visible(false);
+    ui.organize_button.set_sensitive(true);
     let mut state = ui.state.borrow_mut();
     state.root = None;
     state.folder = None;

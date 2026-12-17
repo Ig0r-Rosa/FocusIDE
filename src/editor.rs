@@ -7,9 +7,10 @@ use std::rc::Rc;
 
 use gtk4::glib::ControlFlow;
 use gtk4::prelude::*;
-use gtk4::{Align, Box, CssProvider, Label, Orientation, ScrolledWindow};
+use gtk4::{Align, Box, CssProvider, Label, Orientation, ScrolledWindow, Stack};
 use sourceview5::prelude::*;
 use sourceview5::{Buffer, LanguageManager, View};
+use webkit6::prelude::*;
 
 use crate::config::{self, Look};
 
@@ -17,6 +18,10 @@ use crate::config::{self, Look};
 pub struct Editor {
     pub widget: Box,
     pub view: View,
+    markdown_preview: webkit6::WebView,
+    source_stack: Stack,
+    cursor_status: Label,
+    markdown_mode: Cell<bool>,
     buffer: Buffer,
     edges: Rc<Edges>,
     hier: Rc<RefCell<Hier>>,
@@ -45,7 +50,49 @@ pub fn build() -> Editor {
     let column = Box::new(Orientation::Vertical, 0);
     column.set_vexpand(true);
     let look = config::load();
-    let (row, buffer, view, edges) = source_area(look.clone());
+    let markdown_preview = webkit6::WebView::new();
+    markdown_preview.connect_context_menu(|_, _, _| true);
+    markdown_preview.connect_decide_policy(|view, decision, decision_type| {
+        if decision_type != webkit6::PolicyDecisionType::NavigationAction {
+            return false;
+        }
+        let Some(navigation) = decision.downcast_ref::<webkit6::NavigationPolicyDecision>() else {
+            return false;
+        };
+        let Some(mut action) = navigation.navigation_action() else {
+            return false;
+        };
+        if action.navigation_type() != webkit6::NavigationType::LinkClicked {
+            return false;
+        }
+        let Some(request) = action.request() else {
+            return false;
+        };
+        let Some(uri) = request.uri() else {
+            return false;
+        };
+
+        // Keep in-document fragment navigation inside the preview.
+        let is_fragment = uri.starts_with('#')
+            || (uri.contains('#')
+                && view.uri().as_deref().is_some_and(|current| {
+                    uri.split('#').next() == Some(current.split('#').next().unwrap_or(current))
+                }));
+        if is_fragment {
+            navigation.use_();
+        } else {
+            navigation.ignore();
+            let _ = gtk4::gio::AppInfo::launch_default_for_uri(
+                uri.as_str(),
+                None::<&gtk4::gio::AppLaunchContext>,
+            );
+        }
+        true
+    });
+    markdown_preview.set_vexpand(true);
+    markdown_preview.set_hexpand(true);
+    let (row, buffer, view, edges, source_stack) = source_area(look.clone(), &markdown_preview);
+    let cursor_status = cursor_bar(&buffer);
     let checkpoint_tag = gtk4::TextTag::new(Some("focuside-checkpoint-change"));
     checkpoint_tag.set_background_rgba(Some(&gtk4::gdk::RGBA::new(0.98, 0.90, 0.66, 0.05)));
     checkpoint_tag.set_background_full_height(true);
@@ -62,6 +109,10 @@ pub fn build() -> Editor {
     let editor = Editor {
         widget: column.clone(),
         view,
+        markdown_preview,
+        source_stack,
+        cursor_status: cursor_status.clone(),
+        markdown_mode: Cell::new(false),
         buffer,
         edges,
         hier,
@@ -72,7 +123,7 @@ pub fn build() -> Editor {
         checkpoint_tag,
     };
     column.append(&row);
-    column.append(&cursor_bar(&editor.buffer));
+    column.append(&cursor_status);
     apply_look_editor(&editor, &look);
     watch_hierarchy(&editor);
     watch_checkpoint(&editor);
@@ -81,10 +132,68 @@ pub fn build() -> Editor {
 }
 
 impl Editor {
+    pub fn set_markdown_preview(&self, path: &Path, enabled: bool) {
+        self.markdown_mode.set(enabled);
+        if enabled {
+            let mut html = String::new();
+            let markdown = self.text();
+            let options = pulldown_cmark::Options::ENABLE_TABLES
+                | pulldown_cmark::Options::ENABLE_STRIKETHROUGH
+                | pulldown_cmark::Options::ENABLE_TASKLISTS
+                | pulldown_cmark::Options::ENABLE_FOOTNOTES;
+            let parser = pulldown_cmark::Parser::new_ext(&markdown, options);
+            pulldown_cmark::html::push_html(&mut html, parser);
+            add_markdown_heading_ids(&mut html, &markdown, options);
+            let mut base_uri = path
+                .parent()
+                .map(|parent| gtk4::gio::File::for_path(parent).uri().to_string());
+            if let Some(uri) = base_uri.as_mut() {
+                if !uri.ends_with('/') {
+                    uri.push('/');
+                }
+            }
+            let page = markdown_page(
+                &html,
+                self.view.top_margin(),
+                self.view.bottom_margin(),
+            );
+            self.markdown_preview.load_html(&page, base_uri.as_deref());
+            self.cursor_status.set_visible(false);
+            self.source_stack.set_visible_child_name("markdown");
+        } else {
+            self.cursor_status.set_visible(true);
+            self.source_stack.set_visible_child_name("source");
+            self.view.grab_focus();
+        }
+    }
+
+    pub fn is_markdown_preview(&self) -> bool {
+        self.markdown_mode.get()
+    }
+
+    pub fn refresh_markdown_preview(&self) {
+        if !self.markdown_mode.get() {
+            return;
+        }
+        if let Some(path) = self.current_file.borrow().clone() {
+            self.set_markdown_preview(&path, true);
+        }
+    }
+
     pub fn load(&self, path: &Path) -> std::io::Result<()> {
+        self.load_with_focus(path, true)
+    }
+
+    pub fn load_without_focus(&self, path: &Path) -> std::io::Result<()> {
+        self.load_with_focus(path, false)
+    }
+
+    fn load_with_focus(&self, path: &Path, focus_editor: bool) -> std::io::Result<()> {
         let text = std::fs::read_to_string(path)?;
         self.load_text(path, &text);
-        self.view.grab_focus();
+        if focus_editor {
+            self.view.grab_focus();
+        }
         Ok(())
     }
 
@@ -216,17 +325,116 @@ impl Editor {
     }
 }
 
-fn source_area(look: Look) -> (Box, Buffer, View, Rc<Edges>) {
+fn add_markdown_heading_ids(
+    html: &mut String,
+    markdown: &str,
+    options: pulldown_cmark::Options,
+) {
+    use pulldown_cmark::{Event, Tag, TagEnd};
+
+    let mut headings = Vec::new();
+    let mut current: Option<(u8, String)> = None;
+    for event in pulldown_cmark::Parser::new_ext(markdown, options) {
+        match event {
+            Event::Start(Tag::Heading { level, .. }) => {
+                current = Some((level as u8, String::new()));
+            }
+            Event::Text(text) | Event::Code(text) => {
+                if let Some((_, title)) = current.as_mut() {
+                    title.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                if let Some((level, title)) = current.take() {
+                    headings.push((level, heading_slug(&title)));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut used = std::collections::HashMap::<String, usize>::new();
+    let mut search_from = 0;
+    for (level, slug) in headings {
+        let count = used.entry(slug.clone()).or_default();
+        let id = if *count == 0 {
+            slug
+        } else {
+            format!("{slug}-{}", *count)
+        };
+        *count += 1;
+
+        let opening = format!("<h{level}>");
+        if let Some(relative) = html[search_from..].find(&opening) {
+            let start = search_from + relative;
+            let replacement = format!("<h{level} id=\"{id}\">");
+            html.replace_range(start..start + opening.len(), &replacement);
+            search_from = start + replacement.len();
+        }
+    }
+}
+
+fn heading_slug(title: &str) -> String {
+    let mut slug = String::new();
+    let mut pending_dash = false;
+    for character in title.chars().flat_map(char::to_lowercase) {
+        if character.is_alphanumeric() || character == '_' || character == '-' {
+            if pending_dash && !slug.is_empty() && !slug.ends_with('-') {
+                slug.push('-');
+            }
+            pending_dash = false;
+            slug.push(character);
+        } else if character.is_whitespace() {
+            pending_dash = true;
+        }
+    }
+    slug
+}
+
+fn markdown_page(content: &str, top: i32, bottom: i32) -> String {
+    let (background, foreground, heading, code_background, subtle) =
+        ("#1d1d20", "#cdd6f4", "#e4e4ec", "#11111b", "rgba(205,214,244,.16)");
+    format!(
+        r#"<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+* {{ box-sizing: border-box; }}
+*:focus {{ outline: none; }}
+html, body {{ min-height: 100%; background: {background}; }}
+body {{ margin: 0; color: {foreground}; font: 16px/1.75 system-ui, sans-serif; }}
+main {{ max-width: 1040px; min-height: 100vh; margin: 0 auto; padding: {top}px 0 {bottom}px; background: {background}; }}
+h1,h2,h3,h4 {{ color: {heading}; line-height: 1.28; margin: 1.7em 0 .65em; }}
+h1 {{ margin-top: 0; font-size: 2.35em; }}
+h2 {{ padding-bottom: .3em; border-bottom: 1px solid {subtle}; }}
+p, ul, ol, blockquote {{ margin: 0 0 1.15em; }}
+a {{ color: #89b4fa; background: transparent; }}
+a:focus, a:active {{ outline: none; background: transparent; }}
+img {{ display: block; max-width: 100%; height: auto; margin: 1.5em auto; border-radius: 5px; }}
+pre {{ overflow-x: auto; padding: 18px 20px; border-radius: 8px; background: {code_background}; color: {foreground}; }}
+code {{ font-family: ui-monospace, monospace; }}
+:not(pre) > code {{ padding: .15em .35em; border-radius: 4px; background: {code_background}; }}
+blockquote {{ margin-left: 0; padding: .1em 1.1em; color: {foreground}; border-left: 4px solid #89b4fa; }}
+table {{ width: 100%; margin: 1.5em 0; border-collapse: collapse; }}
+th, td {{ padding: 8px 12px; border: 1px solid {subtle}; text-align: left; }}
+th {{ background: {code_background}; }}
+hr {{ border: 0; border-top: 1px solid {subtle}; margin: 2em 0; }}
+@media (max-width: 700px) {{ main {{ padding-left: 20px; padding-right: 20px; }} }}
+</style></head><body><main>{content}</main></body></html>"#
+    )
+}
+
+fn source_area(look: Look, markdown_preview: &webkit6::WebView) -> (Box, Buffer, View, Rc<Edges>, Stack) {
     let buffer = Buffer::new(None);
     buffer.set_highlight_syntax(true);
-    let editor_color = apply_dark_scheme(&buffer);
-    paint_edges(&look.base_color, &editor_color);
+    let (editor_color, text_color) = apply_color_scheme(&buffer);
+    paint_edges(&look.base_color, &editor_color, &text_color);
     let view = View::with_buffer(&buffer);
     tune_view(&view);
     let edges = edges(look);
-    let row = edge_row(&edges, &view);
+    let (row, stack) = edge_row(&edges, &view, markdown_preview);
     watch_edges(&row, &edges, &view);
-    (row, buffer, view, edges)
+    (row, buffer, view, edges, stack)
 }
 
 fn edges(look: Look) -> Rc<Edges> {
@@ -244,13 +452,20 @@ fn edge(class: &str) -> Box {
     side
 }
 
-fn edge_row(edges: &Edges, view: &View) -> Box {
+fn edge_row(edges: &Edges, view: &View, markdown_preview: &webkit6::WebView) -> (Box, Stack) {
     let row = Box::new(Orientation::Horizontal, 0);
     row.set_vexpand(true);
     row.append(&edges.left);
-    row.append(&scroll(view));
+    let stack = Stack::new();
+    stack.set_hexpand(true);
+    stack.set_vexpand(true);
+    stack.set_transition_type(gtk4::StackTransitionType::None);
+    stack.add_named(&scroll(view), Some("source"));
+    stack.add_named(markdown_preview, Some("markdown"));
+    stack.set_visible_child_name("source");
+    row.append(&stack);
     row.append(&edges.right);
-    row
+    (row, stack)
 }
 
 fn scroll(view: &View) -> ScrolledWindow {
@@ -301,15 +516,22 @@ fn tune_view(view: &View) {
 }
 
 /// Esquema escuro de sempre; o fundo do texto vem dele.
-fn apply_dark_scheme(buffer: &Buffer) -> String {
+fn apply_color_scheme(buffer: &Buffer) -> (String, String) {
     let manager = sourceview5::StyleSchemeManager::default();
     for name in ["Adwaita-dark", "classic-dark", "oblivion"] {
         if let Some(scheme) = manager.scheme(name) {
             buffer.set_style_scheme(Some(&scheme));
-            return scheme_color(&scheme);
+            let background = scheme_color(&scheme);
+            let foreground = scheme
+                .style("text")
+                .and_then(|style| style.foreground())
+                .map(|color| color.to_string())
+                .filter(|color| safe_color(color))
+                .unwrap_or_else(|| "#cdd6f4".into());
+            return (background, foreground);
         }
     }
-    "#1d1d20".into()
+    ("#1d1d20".into(), "#cdd6f4".into())
 }
 
 fn scheme_color(scheme: &sourceview5::StyleScheme) -> String {
@@ -327,14 +549,21 @@ fn safe_color(color: &str) -> bool {
 }
 
 /// Degradê das margens: começa na cor da IDE e termina no fundo do texto.
-fn paint_edges(base: &str, editor: &str) {
+fn paint_edges(base: &str, editor: &str, text: &str) {
+    let left_gradient = edge_gradient(base, editor, "to right");
+    let right_gradient = edge_gradient(base, editor, "to left");
     let css = format!(
         "window {{ background-color: {base}; }}\
          .topbar {{ background-color: {base}; }}\
          .footer {{ background-color: {base}; }}\
-         textview {{ background-color: {editor}; }}\
-         .edge-left {{ background-color: {editor}; background-image: linear-gradient(to right, {base}, {editor}); }}\
-         .edge-right {{ background-color: {editor}; background-image: linear-gradient(to left, {base}, {editor}); }}\
+         .browser, .center-card, .settings-panel {{ \
+             background-color: {base}; color: #cdd6f4; \
+         }}\
+         popover {{ background-color: transparent; box-shadow: none; }}\
+         popover > contents {{ background-color: #000000; color: #cdd6f4; border-radius: 10px; }}\
+         textview {{ background-color: {editor}; color: {text}; }}\
+         .edge-left {{ background-color: {editor}; background-image: {left_gradient}; }}\
+         .edge-right {{ background-color: {editor}; background-image: {right_gradient}; }}\
          textview border {{ background-color: {editor}; }}"
     );
     let provider = CssProvider::new();
@@ -345,6 +574,29 @@ fn paint_edges(base: &str, editor: &str) {
         &provider,
         gtk4::STYLE_PROVIDER_PRIORITY_USER,
     );
+}
+
+fn edge_gradient(base: &str, editor: &str, direction: &str) -> String {
+    let (Ok(start), Ok(end)) = (
+        gtk4::gdk::RGBA::parse(base),
+        gtk4::gdk::RGBA::parse(editor),
+    ) else {
+        return format!("linear-gradient({direction}, {base}, {editor})");
+    };
+    let blend = |amount: f32| {
+        gtk4::gdk::RGBA::new(
+            start.red() + (end.red() - start.red()) * amount,
+            start.green() + (end.green() - start.green()) * amount,
+            start.blue() + (end.blue() - start.blue()) * amount,
+            start.alpha() + (end.alpha() - start.alpha()) * amount,
+        )
+        .to_string()
+    };
+    let near = blend(0.84);
+    let almost = blend(0.9775);
+    format!(
+        "linear-gradient({direction}, {base} 0%, {near} 60%, {almost} 85%, {editor} 100%)"
+    )
 }
 
 fn cursor_bar(buffer: &Buffer) -> Label {
@@ -408,8 +660,8 @@ fn apply_look_editor(editor: &Editor, look: &Look) {
         h.min = look.min_font;
     }
     apply_font_css(&editor.font_css, &look.font_family, look.base_font);
-    let editor_color = apply_dark_scheme(&editor.buffer);
-    paint_edges(&look.base_color, &editor_color);
+    let (editor_color, text_color) = apply_color_scheme(&editor.buffer);
+    paint_edges(&look.base_color, &editor_color, &text_color);
     // force edge/margin recalculation next tick
     editor.view.set_top_margin(line_px(&editor.view) * look.top_lines.max(0));
     editor.view.set_bottom_margin(line_px(&editor.view) * look.bottom_lines.max(0));

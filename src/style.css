@@ -76,6 +76,36 @@ button.choice {
   padding-right: 16px;
 }
 
+button.color-choice {
+  min-width: 54px;
+  min-height: 38px;
+  padding: 0;
+  border: 2px solid rgba(205, 214, 244, 0.28);
+  border-radius: 6px;
+  background-image: none;
+  color: #ffffff;
+}
+
+button.color-choice.color-choice-black,
+button.color-choice.color-choice-black:hover {
+  background-color: #000000;
+}
+
+button.color-choice.color-choice-blue,
+button.color-choice.color-choice-blue:hover {
+  background-color: #181825;
+}
+
+button.color-choice.color-choice-burgundy,
+button.color-choice.color-choice-burgundy:hover {
+  background-color: #26000b;
+}
+
+button.color-choice:checked {
+  border-color: #cdd6f4;
+  box-shadow: 0 0 0 2px rgba(205, 214, 244, 0.42);
+}
+
 .settings-panel {
   min-width: 360px;
   padding: 18px;
@@ -200,3 +230,4 @@ flowbox.file-grid > flowboxchild {
 .term-panel terminal {
   background-color: transparent;
 }
+

@@ -3,9 +3,15 @@
 use std::path::PathBuf;
 
 use gtk4::prelude::*;
-use gtk4::{Button, ColorDialog, ColorDialogButton, DropDown, Label, Orientation, SpinButton, StringList};
+use gtk4::{Button, DropDown, Label, Orientation, SpinButton, StringList};
 
 use crate::ui::Ui;
+
+const BASE_COLOR_OPTIONS: [(&str, &str); 3] = [
+    ("Preto total", "#000000"),
+    ("Azul padrão", "#181825"),
+    ("Bordô forte", "#26000b"),
+];
 
 #[derive(Clone)]
 pub struct Look {
@@ -54,6 +60,7 @@ enum Page {
     Spacing,
     Color,
     Font,
+    Shortcuts,
 }
 
 pub fn load() -> Look {
@@ -89,6 +96,7 @@ fn main_menu(ui: &Ui) -> gtk4::Box {
     column.append(&menu_button(ui, "Espaçamento", Page::Spacing));
     column.append(&menu_button(ui, "Cor", Page::Color));
     column.append(&menu_button(ui, "Fonte", Page::Font));
+    column.append(&menu_button(ui, "Atalhos", Page::Shortcuts));
     column.append(&defaults_button(ui));
     column.append(&close_button(ui));
     column
@@ -109,6 +117,7 @@ fn show_page(ui: &Ui, page: Page) {
             Page::Spacing => spacing_form(&ui),
             Page::Color => color_form(&ui),
             Page::Font => font_form(&ui),
+            Page::Shortcuts => shortcuts_form(&ui),
         };
         crate::browser::show_center(&ui, &body);
     });
@@ -175,7 +184,7 @@ fn color_form(ui: &Ui) -> gtk4::Box {
     column.set_width_request(340);
     column.add_css_class("settings-panel");
     column.append(&section_title("Cor"));
-    column.append(&setting_row("Cor da IDE", &color_button(ui, &look.base_color)));
+    column.append(&setting_row("Cor da IDE", &base_color_swatches(ui, &look.base_color)));
     column.append(&back_button(ui));
     column
 }
@@ -204,6 +213,87 @@ fn font_form(ui: &Ui) -> gtk4::Box {
     bind_hierarchy(&hier, ui, &font_step, &min_font);
     column.append(&back_button(ui));
     column
+}
+
+fn shortcuts_form(ui: &Ui) -> gtk4::Box {
+    let column = gtk4::Box::new(Orientation::Vertical, 6);
+    column.set_width_request(380);
+    column.add_css_class("settings-panel");
+    column.append(&section_title("Atalhos"));
+    column.append(&Label::new(Some("Clique em um campo e pressione a combinação desejada.")));
+    for (name, default) in [
+        ("Executar", "Ctrl+r"), ("Compilar", "Ctrl+b"),
+        ("Projeto", "Ctrl+p"), ("Recentes", "Ctrl+e"),
+        ("Checkpoint", "Ctrl+t"), ("Terminal", "Ctrl+`"),
+        ("Organizar código", "Ctrl+o"),
+        ("Aumentar fonte", "Ctrl+="), ("Diminuir fonte", "Ctrl+-"),
+        ("Scripts", "Ctrl+s"), ("Configurações", "Ctrl+w"),
+        ("Sair do projeto", "Ctrl+Shift+p"),
+    ] {
+        let row = gtk4::Box::new(Orientation::Horizontal, 8);
+        let label = Label::new(Some(name));
+        label.set_hexpand(true);
+        label.set_halign(gtk4::Align::Start);
+        let entry = gtk4::Entry::new();
+        entry.set_width_chars(16);
+        entry.set_text(shortcut_value(name).as_deref().unwrap_or(default));
+        entry.set_editable(false);
+        entry.set_tooltip_text(Some("Clique e pressione um atalho"));
+        let name = name.to_string();
+        let entry_key = entry.clone();
+        let key = gtk4::EventControllerKey::new();
+        key.connect_key_pressed(move |_, keyval, _, mods| {
+            let mut parts = Vec::new();
+            if mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK) { parts.push("Ctrl"); }
+            if mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK) { parts.push("Shift"); }
+            if mods.contains(gtk4::gdk::ModifierType::ALT_MASK) { parts.push("Alt"); }
+            let key_name = keyval.name();
+            parts.push(key_name.as_deref().unwrap_or(" tecla "));
+            let text = parts.join("+");
+            entry_key.set_text(&text);
+            store_shortcut(&name, &text);
+            gtk4::glib::Propagation::Stop
+        });
+        entry.add_controller(key);
+        row.append(&label);
+        row.append(&entry);
+        column.append(&row);
+    }
+    column.append(&back_button(ui));
+    column
+}
+
+pub fn adjust_font_size(ui: &Ui, amount: i32) {
+    update(ui, |look| look.base_font = (look.base_font + amount).clamp(10, 40));
+}
+
+fn shortcut_value(name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(shortcuts_path()).ok()?;
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == name).then(|| value.trim().to_string())
+    })
+}
+
+fn store_shortcut(name: &str, value: &str) {
+    let path = shortcuts_path();
+    let mut values = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = values.lines().filter(|line| {
+        line.split_once('=').map(|(key, _)| key.trim() != name).unwrap_or(true)
+    }).map(str::to_string).collect();
+    lines.push(format!("{name} = {value}"));
+    values = lines.join("\n");
+    if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
+    let _ = std::fs::write(path, values);
+}
+
+fn shortcuts_path() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+        .join(".config/focuside/shortcuts.conf")
+}
+
+pub fn shortcut(name: &str, default: &str) -> String {
+    shortcut_value(name).unwrap_or_else(|| default.to_string())
 }
 
 fn section_title(text: &str) -> Label {
@@ -254,16 +344,46 @@ fn bind_hierarchy(check: &gtk4::CheckButton, ui: &Ui, step: &SpinButton, min: &S
     });
 }
 
-fn color_button(ui: &Ui, current: &str) -> ColorDialogButton {
-    let dialog = ColorDialog::builder().title("Cor da IDE").modal(true).build();
-    let button = ColorDialogButton::new(Some(dialog));
-    button.set_rgba(&parse_color(current));
-    let ui = ui.clone();
-    button.connect_rgba_notify(move |button| {
-        let hex = to_hex(button.rgba());
-        update(&ui, |look| look.base_color = hex.clone());
-    });
-    button
+fn base_color_swatches(ui: &Ui, current: &str) -> gtk4::Box {
+    let selected = BASE_COLOR_OPTIONS
+        .iter()
+        .position(|(_, color)| *color == current)
+        .unwrap_or(1);
+    let row = gtk4::Box::new(Orientation::Horizontal, 8);
+    let buttons: Vec<gtk4::ToggleButton> = BASE_COLOR_OPTIONS
+        .iter()
+        .enumerate()
+        .map(|(index, (label, _))| {
+            let button = gtk4::ToggleButton::with_label(if index == selected { "✓" } else { "" });
+            button.set_tooltip_text(Some(label));
+            button.set_size_request(54, 38);
+            button.add_css_class("color-choice");
+            button.add_css_class(match index {
+                0 => "color-choice-black",
+                1 => "color-choice-blue",
+                _ => "color-choice-burgundy",
+            });
+            if index > 0 {
+                button.set_group(Some(&row.first_child().and_downcast::<gtk4::ToggleButton>().unwrap()));
+            }
+            button.set_active(index == selected);
+            row.append(&button);
+            button
+        })
+        .collect();
+    for (index, button) in buttons.iter().enumerate() {
+        let ui = ui.clone();
+        let buttons = buttons.clone();
+        button.connect_toggled(move |button| {
+            if !button.is_active() { return; }
+            for (other_index, other) in buttons.iter().enumerate() {
+                other.set_label(if other_index == index { "✓" } else { "" });
+            }
+            let color = BASE_COLOR_OPTIONS[index].1.to_string();
+            update(&ui, |look| look.base_color = color.clone());
+        });
+    }
+    row
 }
 
 fn font_dropdown(ui: &Ui, current: &str) -> DropDown {
@@ -304,6 +424,7 @@ fn update(ui: &Ui, f: impl FnOnce(&mut Look)) {
     let _ = save(&look);
     ui.editor.set_look(look.clone());
     crate::editor::apply_look(ui, &look);
+    ui.editor.refresh_markdown_preview();
 }
 
 fn normalize(look: &mut Look) {
@@ -314,8 +435,8 @@ fn normalize(look: &mut Look) {
     look.base_font = look.base_font.clamp(10, 40);
     look.font_step = look.font_step.clamp(0, 6);
     look.min_font = look.min_font.clamp(8, look.base_font);
-    if !safe_hex(&look.base_color) {
-        look.base_color = "#181825".into();
+    if !BASE_COLOR_OPTIONS.iter().any(|(_, color)| *color == look.base_color) {
+        look.base_color = BASE_COLOR_OPTIONS[1].1.into();
     }
     if look.font_family.trim().is_empty() {
         look.font_family = "Monospace".into();
@@ -409,18 +530,3 @@ fn path() -> PathBuf {
     home.unwrap_or_else(|| PathBuf::from(".")).join(".config/focuside/config.toml")
 }
 
-fn parse_color(hex: &str) -> gtk4::gdk::RGBA {
-    gtk4::gdk::RGBA::parse(hex).unwrap_or_else(|_| gtk4::gdk::RGBA::new(0.11, 0.11, 0.13, 1.0))
-}
-
-fn to_hex(rgba: gtk4::gdk::RGBA) -> String {
-    let r = (rgba.red() * 255.0).round() as u8;
-    let g = (rgba.green() * 255.0).round() as u8;
-    let b = (rgba.blue() * 255.0).round() as u8;
-    format!("#{r:02x}{g:02x}{b:02x}")
-}
-
-fn safe_hex(color: &str) -> bool {
-    let bytes = color.as_bytes();
-    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|c| c.is_ascii_hexdigit())
-}
