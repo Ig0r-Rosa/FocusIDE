@@ -1,5 +1,4 @@
 /target
-Cargo.lock
 templates/**/target
 templates/**/Cargo.lock
 templates/**/compilado

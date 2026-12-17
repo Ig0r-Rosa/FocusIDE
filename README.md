@@ -1,58 +1,111 @@
 # FocusIDE
 
-IDE mínima em Rust para Linux: uma barra fina e um editor. Um arquivo por vez. A janela abre no tamanho normal.
+### Menos distração. Mais foco no que você está construindo.
 
-Para compilar e abrir:
+FocusIDE é uma IDE leve para Linux feita para quem quer abrir um projeto, editar código e executar suas tarefas sem transformar a tela em um painel de controle. Uma janela compacta, um arquivo por vez e os comandos do seu projeto sempre à mão.
+
+![FocusIDE em uso: edição de HTML ao lado de um agente no terminal integrado](assets/ExemploUso.png)
+
+## Uma IDE que sai do caminho
+
+O FocusIDE parte de uma ideia simples: **a ferramenta deve acompanhar o seu fluxo, não competir pela sua atenção**.
+
+- **Interface enxuta:** barra de ações, navegador do projeto e editor, sem excesso de painéis.
+- **Seu projeto, suas ferramentas:** compilar, executar, instalar e tarefas extras são scripts `.sh` do próprio projeto. Edite-os e adapte o fluxo ao seu jeito.
+- **Terminal de verdade:** use o terminal integrado para comandos, REPLs e agentes de programação que você já utiliza.
+- **Leve no processo:** sem sistema próprio de plugins ou fluxo obrigatório de projeto; os arquivos e scripts continuam sendo seus.
+
+## Veja em ação
+
+A imagem mostra o editor com um arquivo HTML e um agente de programação executando no terminal integrado. Você pode pedir ajuda ao agente e continuar trabalhando no mesmo projeto, sem trocar de janela.
+
+## O que você pode fazer
+
+- Editar arquivos com realce de sintaxe, indentação automática e ajuste do tamanho da fonte.
+- Escolher entre três cores para a interface: preto, azul padrão ou bordô.
+- Navegar pelos arquivos do projeto, favoritar itens e reabrir arquivos recentes.
+- Criar um **checkpoint local** antes de uma mudança e consultar o que foi alterado depois.
+- Abrir Markdown em preview com imagens e links internos; alternar entre preview e edição.
+- Abrir HTML como texto e usar **Visualizar HTML** para ver a página dentro da IDE, sem as margens do editor. Links externos abrem no navegador do sistema.
+- Executar os scripts do projeto com os botões **Compilar**, **Executar** e **Scripts**.
+- Abrir um terminal na pasta do projeto e usar ferramentas de linha de comando ou agentes de código.
+- Criar projetos a partir dos templates de **C++**, **Rust**, **Python** e **JavaScript**, ou começar vazio.
+
+O checkpoint é uma cópia local para comparação rápida — **não substitui Git nem cria commits**.
+
+## Instalação e execução
+
+O FocusIDE é um aplicativo GTK para Linux. Para compilar, instale Rust/Cargo e as bibliotecas de desenvolvimento GTK 4, GtkSourceView 5, WebKitGTK 6 e VTE 4 exigidas pelas dependências do projeto.
+
+Com as dependências instaladas:
 
 ```bash
+git clone https://github.com/Ig0r-Rosa/FocusIDE.git
+cd FocusIDE
 ./scripts/run.sh
 ```
 
-Só compilar: `./scripts/build.sh`.
+`run.sh` compila a versão de produção e abre a IDE. Para apenas compilar:
 
-Compilar, rodar e abrir o terminal são scripts `.sh` do próprio projeto. Dá para editar esses scripts e acrescentar outros.
-
-## A tela
-
-```
-[ Recentes ] [ Arquivos ] [ Config ]    nome-da-pasta    [ Scripts ▾ ] [ Checkpoint ] [ Terminal ] [ Compilar ] [ Executar ]
-------------------------------------------------------------------------------------------------
-  12 |  código
+```bash
+./scripts/build.sh
 ```
 
-| Botão | O que faz |
+Também é possível compilar em modo de desenvolvimento com `cargo run`.
+
+## Comece um projeto
+
+1. Abra o FocusIDE e escolha **Abrir pasta** para usar um projeto existente ou **Novo** para criar um.
+2. Em **Novo**, escolha um projeto vazio ou um template de C++, Rust, Python ou JavaScript.
+3. Abra um arquivo pelo botão **Projeto**. Use o menu de contexto para ações como favoritar, renomear ou remover.
+4. Configure como compilar e executar criando ou editando os scripts em `scripts/`.
+
+Cada template inclui um exemplo inicial e scripts de execução/verificação. Os scripts ficam dentro do projeto: você pode adaptá-los, adicionar dependências e criar novas ações no menu **Scripts**.
+
+### Estrutura de scripts
+
+| Arquivo | Ação |
 |---|---|
-| Recentes | Os 9 últimos arquivos, em grade 3×3 |
-| Projeto | Grade da pasta, com favoritos na frente |
-| Config | Cor, fonte e projeto novo |
-| Checkpoint | Guarda uma cópia local do arquivo e marca o que mudou depois |
-| Scripts ▾ | Roda outros `.sh` além dos três padrão |
-| Terminal | Abre o terminal do sistema na pasta do projeto |
-| Compilar | Roda o script de compilar |
-| Executar | Roda o script que abre o programa compilado |
+| `scripts/build.sh` | **Compilar** |
+| `scripts/run.sh` | **Executar** |
+| `scripts/terminal.sh` | **Terminal**, se o projeto tiver esse script |
+| Outros arquivos `.sh` | Menu **Scripts** |
 
-## Scripts
+Os botões de compilar e executar usam os scripts do projeto — assim, você decide quais comandos e ferramentas fazem sentido para cada linguagem.
 
-Na raiz do projeto existe a pasta `scripts/`.
+## Use seu agente no terminal integrado
 
-| Arquivo | Botão |
+O FocusIDE não prende você a um assistente específico. Abra o terminal com **Ctrl+`**, confirme que ele está na pasta do projeto e execute o agente de linha de comando que já usa, por exemplo:
+
+```bash
+opencode
+```
+
+Também é possível usar outras ferramentas instaladas no seu sistema, como Claude Code ou Codex. Faça a instalação e autenticação dessas ferramentas separadamente; o FocusIDE fornece o terminal e o contexto do projeto, não as contas ou serviços do agente.
+
+Uma forma prática de trabalhar é pedir ao agente uma mudança pequena e específica, revisar o diff no editor e executar os testes pelo terminal ou pelo script **Compilar**.
+
+## Atalhos padrão
+
+| Atalho | Ação |
 |---|---|
-| `terminal.sh` | Terminal |
-| `build.sh` | Compilar |
-| `run.sh` | Executar |
-| Qualquer outro `.sh` | Menu Scripts ▾ |
+| `Ctrl+R` | Executar |
+| `Ctrl+B` | Compilar |
+| `Ctrl+O` | Organizar código |
+| `Ctrl+P` | Abrir Projeto |
+| `Ctrl+E` | Recentes |
+| `Ctrl+T` | Criar checkpoint |
+| `Ctrl+\`` | Abrir/fechar Terminal |
+| `Ctrl+S` | Abrir/fechar menu Scripts |
+| `Ctrl+W` | Configurações |
+| `Ctrl+Shift+P` | Sair do projeto |
+| `Ctrl+=` / `Ctrl+-` | Aumentar / diminuir a fonte |
+| `Ctrl+M` | Alternar preview e edição de Markdown/HTML |
+| `Ctrl+1` … `Ctrl+9` | Abrir arquivos recentes |
+| `Ctrl+Alt+1` … `Ctrl+Alt+9` | Abrir arquivos alterados recentemente |
 
-O Checkpoint não é git. É só uma cópia local para ver o que mudou desde o último clique.
+Os atalhos das ações da barra podem ser personalizados em **Configurações → Atalhos**. `Ctrl+S` abre o menu de scripts; os arquivos são salvos automaticamente.
 
-## Templates
+## Filosofia em uma frase
 
-Projeto novo copia uma pasta de `templates/`. Cada uma já vem com código, `scripts/` e a lista do que instalar.
-
-| Pasta | Igual a | Precisa de |
-|---|---|---|
-| `templates/TemplateCpp` | `~/Projetos/TemplateCpp` | `gcc` |
-| `templates/TemplateRust` | `~/Projetos/TemplateRust` | `rust` |
-
-`scripts/instalar.sh` lê `scripts/requirements.txt`, instala o que falta e atualiza se já houver versão nova.
-
-O plano de construção está em [PLANEJAMENTO.md](PLANEJAMENTO.md).
+**Abra o projeto. Faça o trabalho. Deixe a IDE sair do caminho.**
