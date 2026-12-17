@@ -19,6 +19,10 @@ O FocusIDE parte de uma ideia simples: **a ferramenta deve acompanhar o seu flux
 
 A imagem mostra o editor com um arquivo HTML e um agente de programação executando no terminal integrado. Você pode pedir ajuda ao agente e continuar trabalhando no mesmo projeto, sem trocar de janela.
 
+[![Assista à apresentação do FocusIDE no YouTube](https://img.youtube.com/vi/KrJf-5mtAKs/hqdefault.jpg)](https://youtu.be/KrJf-5mtAKs)
+
+▶️ [Assistir à apresentação do FocusIDE no YouTube](https://youtu.be/KrJf-5mtAKs)
+
 ## O que você pode fazer
 
 - Editar arquivos com realce de sintaxe, indentação automática e ajuste do tamanho da fonte.

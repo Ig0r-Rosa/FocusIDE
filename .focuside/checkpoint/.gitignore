@@ -1,0 +1,4 @@
+/target
+templates/**/target
+templates/**/Cargo.lock
+templates/**/compilado

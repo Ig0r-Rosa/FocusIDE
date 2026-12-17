@@ -1,0 +1,10 @@
+{
+  "name": "focuside-javascript",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Projeto JavaScript criado com FocusIDE",
+  "scripts": {
+    "start": "node main.js",
+    "build": "node --check main.js"
+  }
+}

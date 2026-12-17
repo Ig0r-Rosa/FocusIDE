@@ -1,0 +1,8 @@
+[package]
+name = "template-rust"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "executavel"
+path = "src/main.rs"
