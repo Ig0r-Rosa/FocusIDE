@@ -2,3 +2,6 @@
 templates/**/target
 templates/**/Cargo.lock
 templates/**/compilado
+/.focuside/
+/scripts/instalar.sh
+/scripts/requirements.txt

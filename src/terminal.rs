@@ -227,8 +227,26 @@ fn make(root: &Path, cmd: &[&str], panel: &gtk4::Box) -> vte4::Terminal {
     term.set_size(1, 1);
     term.set_scroll_on_output(true);
     paint(&term);
+    bind_paste_shortcuts(&term);
     launch(&term, root, cmd, panel);
     term
+}
+
+fn bind_paste_shortcuts(term: &vte4::Terminal) {
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let terminal = term.clone();
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        let paste = key.name().is_some_and(|name| name.eq_ignore_ascii_case("v"))
+            && modifiers.contains(gtk4::gdk::ModifierType::CONTROL_MASK);
+        if paste {
+            terminal.paste_clipboard();
+            gtk4::glib::Propagation::Stop
+        } else {
+            gtk4::glib::Propagation::Proceed
+        }
+    });
+    term.add_controller(keys);
 }
 
 fn paint(term: &vte4::Terminal) {

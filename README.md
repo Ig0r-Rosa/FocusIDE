@@ -100,6 +100,7 @@ Uma forma prática de trabalhar é pedir ao agente uma mudança pequena e espec�
 | `Ctrl+E` | Recentes |
 | `Ctrl+T` | Criar checkpoint |
 | `Ctrl+\`` | Abrir/fechar Terminal |
+| `Ctrl+V` ou `Ctrl+Shift+V` | Colar no terminal integrado |
 | `Ctrl+S` | Abrir/fechar menu Scripts |
 | `Ctrl+W` | Configurações |
 | `Ctrl+Shift+P` | Sair do projeto |

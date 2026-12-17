@@ -1247,9 +1247,6 @@ fn read_entries(folder: &std::path::Path, seen: &HashSet<PathBuf>) -> Vec<Item> 
 
 fn entry_item(entry: fs::DirEntry, seen: &HashSet<PathBuf>) -> Option<Item> {
     let name = entry.file_name().to_str()?.to_string();
-    if name.starts_with('.') {
-        return None;
-    }
     let path = entry.path();
     if seen.contains(&path) {
         return None;
