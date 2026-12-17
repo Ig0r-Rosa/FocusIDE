@@ -471,11 +471,11 @@ fn append_show_folder(row: &gtk4::Box, ui: &Ui) {
     let button = tiny_button("Mostrar na pasta", "Abrir a pasta atual no explorador de arquivos");
     let ui = ui.clone();
     button.connect_clicked(move |_| {
-        let uri = gtk4::gio::File::for_path(&folder).uri();
-        if let Err(error) = gtk4::gio::AppInfo::launch_default_for_uri(
-            uri.as_str(),
-            None::<&gtk4::gio::AppLaunchContext>,
-        ) {
+        if let Err(error) = std::process::Command::new("nautilus")
+            .arg("--new-window")
+            .arg(&folder)
+            .spawn()
+        {
             actions::show_message(&ui, &format!("Não abriu a pasta: {error}"));
         }
     });
@@ -958,7 +958,7 @@ fn tile_button_with_context(item: &Item, ui: &Ui, popover: &gtk4::Box, context_m
             show_context_menu(&anchor, &ui, &popover, &item_path, item_is_folder, is_favorite);
         });
         button.add_controller(right_click);
-    } else if !context_menu && !folder && is_markdown_path(&item.path) {
+    } else if !context_menu && !folder && (is_markdown_path(&item.path) || is_html_path(&item.path)) {
         let right_click = gtk4::GestureClick::new();
         right_click.set_button(gtk4::gdk::BUTTON_SECONDARY);
         let anchor = button.clone();
@@ -979,16 +979,30 @@ fn is_markdown_path(path: &std::path::Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
+fn is_html_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "html" | "htm"))
+}
+
 fn show_markdown_edit_menu(anchor: &Button, ui: &Ui, path: &std::path::Path) {
     let menu = gtk4::Popover::new();
     let options = gtk4::Box::new(Orientation::Vertical, 4);
-    let edit = tiny_button("Editar", "Abrir o Markdown como texto");
+    let html = is_html_path(path);
+    let edit = tiny_button(
+        if html { "Visualizar" } else { "Editar" },
+        if html { "Visualizar HTML em tela cheia" } else { "Abrir o Markdown como texto" },
+    );
     let ui = ui.clone();
     let path = path.to_path_buf();
     let menu_edit = menu.clone();
     edit.connect_clicked(move |_| {
         menu_edit.popdown();
-        actions::open_file_as_text(&ui, &path);
+        if html {
+            actions::preview_html(&ui, &path);
+        } else {
+            actions::open_file_as_text(&ui, &path);
+        }
     });
     options.append(&edit);
     menu.set_child(Some(&options));
@@ -1007,14 +1021,22 @@ fn show_context_menu(
 ) {
     let menu = gtk4::Popover::new();
     let options = gtk4::Box::new(Orientation::Vertical, 4);
-    if !folder && is_markdown_path(path) {
-        let edit = tiny_button("Editar", "Abrir o Markdown como texto");
+    if !folder && (is_markdown_path(path) || is_html_path(path)) {
+        let html = is_html_path(path);
+        let edit = tiny_button(
+            if html { "Visualizar" } else { "Editar" },
+            if html { "Visualizar HTML em tela cheia" } else { "Abrir o Markdown como texto" },
+        );
         let ui_edit = ui.clone();
         let path_edit = path.to_path_buf();
         let menu_edit = menu.clone();
         edit.connect_clicked(move |_| {
             menu_edit.popdown();
-            actions::open_file_as_text(&ui_edit, &path_edit);
+            if html {
+                actions::preview_html(&ui_edit, &path_edit);
+            } else {
+                actions::open_file_as_text(&ui_edit, &path_edit);
+            }
         });
         options.append(&edit);
     }

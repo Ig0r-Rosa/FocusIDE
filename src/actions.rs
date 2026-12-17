@@ -16,6 +16,8 @@ pub enum Choice {
     Open,
     Cpp,
     Rust,
+    Python,
+    JavaScript,
     Empty,
 }
 
@@ -72,6 +74,8 @@ fn can_leave(host: &gtk4::Box) -> bool {
 fn show_new(host: &gtk4::Box, ui: &Ui) {
     clear(host);
     host.append(&choice(ui, host, "Vazio", Choice::Empty));
+    host.append(&choice(ui, host, "Template Python", Choice::Python));
+    host.append(&choice(ui, host, "Template JavaScript", Choice::JavaScript));
     host.append(&choice(ui, host, "Template Rust", Choice::Rust));
     host.append(&choice(ui, host, "Template C++", Choice::Cpp));
     host.append(&step_button(host, ui, "Voltar", true));
@@ -111,8 +115,18 @@ pub fn open_file_as_text(ui: &Ui, path: &std::path::Path) -> bool {
     open_file_with_mode(ui, path, false)
 }
 
+pub fn preview_html(ui: &Ui, path: &std::path::Path) {
+    if !open_file_with_mode(ui, path, false) {
+        return;
+    }
+    ui.editor.set_html_preview(path, true);
+    ui.markdown_button.set_visible(true);
+    ui.markdown_button.set_label("Editar HTML");
+}
+
 fn open_file_with_mode(ui: &Ui, path: &std::path::Path, preview: bool) -> bool {
     let markdown = is_markdown(path);
+    let html = is_html(path);
     let load_result = if markdown && preview {
         ui.editor.load_without_focus(path)
     } else {
@@ -122,9 +136,13 @@ fn open_file_with_mode(ui: &Ui, path: &std::path::Path, preview: bool) -> bool {
         show_message(ui, "Não é um arquivo de texto.");
         return false;
     }
-    ui.markdown_button.set_visible(markdown);
+    ui.markdown_button.set_visible(markdown || html);
     ui.organize_button.set_sensitive(!markdown);
-    ui.markdown_button.set_label(if preview { "Editar MD" } else { "Preview MD" });
+    ui.markdown_button.set_label(if markdown {
+        if preview { "Editar MD" } else { "Preview MD" }
+    } else {
+        "Visualizar HTML"
+    });
     ui.editor.set_markdown_preview(path, markdown && preview);
     let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let mut state = ui.state.borrow_mut();
@@ -148,6 +166,15 @@ fn open_file_with_mode(ui: &Ui, path: &std::path::Path, preview: bool) -> bool {
 
 pub fn toggle_markdown(ui: &Ui) {
     let Some(path) = ui.state.borrow().file.clone() else { return };
+    if ui.editor.is_html_preview() {
+        ui.editor.set_html_preview(&path, false);
+        ui.markdown_button.set_label("Visualizar HTML");
+        return;
+    }
+    if is_html(&path) {
+        preview_html(ui, &path);
+        return;
+    }
     if !is_markdown(&path) {
         return;
     }
@@ -158,6 +185,12 @@ pub fn toggle_markdown(ui: &Ui) {
 
 fn is_markdown(path: &std::path::Path) -> bool {
     path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+fn is_html(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "html" | "htm"))
 }
 
 pub fn create_checkpoint(ui: &Ui) {
@@ -538,6 +571,8 @@ fn start(ui: &Ui, host: &gtk4::Box, kind: Choice) {
         Choice::Open => open_choice(ui),
         Choice::Cpp => ask_name(host, ui, Kind::Cpp),
         Choice::Rust => ask_name(host, ui, Kind::Rust),
+        Choice::Python => ask_name(host, ui, Kind::Python),
+        Choice::JavaScript => ask_name(host, ui, Kind::JavaScript),
         Choice::Empty => ask_name(host, ui, Kind::Empty),
     }
 }

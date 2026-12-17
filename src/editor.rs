@@ -22,6 +22,7 @@ pub struct Editor {
     source_stack: Stack,
     cursor_status: Label,
     markdown_mode: Cell<bool>,
+    html_preview: Cell<bool>,
     buffer: Buffer,
     edges: Rc<Edges>,
     hier: Rc<RefCell<Hier>>,
@@ -113,6 +114,7 @@ pub fn build() -> Editor {
         source_stack,
         cursor_status: cursor_status.clone(),
         markdown_mode: Cell::new(false),
+        html_preview: Cell::new(false),
         buffer,
         edges,
         hier,
@@ -133,7 +135,10 @@ pub fn build() -> Editor {
 
 impl Editor {
     pub fn set_markdown_preview(&self, path: &Path, enabled: bool) {
+        self.html_preview.set(false);
         self.markdown_mode.set(enabled);
+        self.edges.left.set_visible(true);
+        self.edges.right.set_visible(true);
         if enabled {
             let mut html = String::new();
             let markdown = self.text();
@@ -169,6 +174,29 @@ impl Editor {
 
     pub fn is_markdown_preview(&self) -> bool {
         self.markdown_mode.get()
+    }
+
+    pub fn is_html_preview(&self) -> bool {
+        self.html_preview.get()
+    }
+
+    pub fn set_html_preview(&self, path: &Path, enabled: bool) {
+        self.markdown_mode.set(false);
+        self.html_preview.set(enabled);
+        if enabled {
+            self.markdown_preview
+                .load_uri(&gtk4::gio::File::for_path(path).uri().to_string());
+            self.cursor_status.set_visible(false);
+            self.source_stack.set_visible_child_name("markdown");
+            self.edges.left.set_visible(false);
+            self.edges.right.set_visible(false);
+        } else {
+            self.source_stack.set_visible_child_name("source");
+            self.cursor_status.set_visible(true);
+            self.view.grab_focus();
+            self.edges.left.set_visible(true);
+            self.edges.right.set_visible(true);
+        }
     }
 
     pub fn refresh_markdown_preview(&self) {

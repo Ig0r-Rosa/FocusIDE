@@ -10,6 +10,8 @@ pub enum Kind {
     Empty,
     Cpp,
     Rust,
+    Python,
+    JavaScript,
 }
 
 pub fn valid_name(name: &str) -> bool {
@@ -30,6 +32,8 @@ pub fn create(parent: &Path, name: &str, kind: Kind) -> io::Result<PathBuf> {
         Kind::Empty => write_empty(&dest)?,
         Kind::Cpp => copy_template("TemplateCpp", &dest)?,
         Kind::Rust => copy_template("TemplateRust", &dest)?,
+        Kind::Python => copy_template("TemplatePython", &dest)?,
+        Kind::JavaScript => copy_template("TemplateJavaScript", &dest)?,
     }
     Ok(dest)
 }
