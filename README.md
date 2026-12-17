@@ -109,3 +109,28 @@ Os atalhos das ações da barra podem ser personalizados em **Configurações �
 ## Filosofia em uma frase
 
 **Abra o projeto. Faça o trabalho. Deixe a IDE sair do caminho.**
+
+## Instalar como aplicativo no Linux
+
+Para instalar o FocusIDE no menu de aplicativos, com ícone e integração para abrir pastas, clone o repositório e execute o instalador:
+
+```bash
+git clone https://github.com/Ig0r-Rosa/FocusIDE.git
+cd FocusIDE
+./instalar.sh
+```
+
+O script instala as dependências de compilação disponíveis para a distribuição (Arch/Manjaro, Debian/Ubuntu, Fedora ou openSUSE), compila a versão release e instala o comando `focuside`, o ícone e o lançador do aplicativo. Ele pode pedir sua senha para instalar pacotes e arquivos do sistema.
+
+Depois da instalação:
+
+- Abra **FocusIDE** pelo menu de aplicativos.
+- No Nautilus, clique com o botão direito em uma pasta e escolha **Abrir com FocusIDE**.
+- No terminal, abra a pasta atual ou outra pasta como projeto:
+
+  ```bash
+  focuside .
+  focuside ~/Projetos/meu-projeto
+  ```
+
+O FocusIDE aparece como uma opção para diretórios, mas **não é definido como aplicativo padrão** para pastas nem para URLs `file://`.

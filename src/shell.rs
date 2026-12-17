@@ -26,6 +26,21 @@ pub fn mount(window: &ApplicationWindow) -> Box {
     bind_tools(&bar, &ui);
     bind_markdown(&bar, &ui);
     bind_shortcuts(window, &bar, &ui);
+    if let Some(app) = window.application() {
+        let open_project = gtk4::gio::SimpleAction::new(
+            "open-project",
+            Some(&String::static_variant_type()),
+        );
+        let ui_project = ui.clone();
+        open_project.connect_activate(move |_, value| {
+            let Some(path) = value.and_then(|value| value.get::<String>()) else { return };
+            let path = std::path::PathBuf::from(path);
+            if path.is_dir() {
+                actions::use_project(&ui_project, path);
+            }
+        });
+        app.add_action(&open_project);
+    }
     let ui_close = ui.clone();
     window.connect_close_request(move |_| {
         crate::terminal::shutdown(&ui_close);
