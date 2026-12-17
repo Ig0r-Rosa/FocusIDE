@@ -1,1 +1,0 @@
-# Pacotes necessários do sistema, um por linha.

@@ -1,1 +1,0 @@
-# Dependências do sistema necessárias ao projeto.
